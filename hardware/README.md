@@ -102,6 +102,7 @@ python hardware/make_test_audio.py
 - [Потоковый ответ](STREAMING_EXTENSION.md) и [UDP, MUDP, MIC RAW](UDP_AUDIO.md)
 - [Совместимость v1](VOICE_PROTOCOL.md)
 - [Проверка CLOUD PROOF](CLOUD_PAIR_BENCH.md) для демонстрационного ID `esp32-demo-01`
+- [Автообновление из dev](AUTO_OTA.md) после переноса Wi-Fi в NVS
 - [Обслуживание OTA](OTA.md) с отдельным ключом вне репозитория
 
 Порты по Wi-Fi — обнаружение UDP 4210, управление TCP 4211, звук на плату

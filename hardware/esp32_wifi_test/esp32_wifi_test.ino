@@ -17,6 +17,8 @@ uint32_t cloudEpoch = 0, cloudPress = 0;
 #else
 #include "wifi_example.h"
 #endif
+struct ToyNetwork {char ssid[33]; char password[65];};
+static ToyNetwork network{};
 constexpr uint16_t discoveryPort = 4210;
 
 constexpr int buttonPin = 4;
@@ -335,6 +337,7 @@ bool audioCommand(const char *message, unsigned long now, bool ble, ToyMicrophon
 }
 
 #include "dialog_v2.h"
+#include "internet_ota.h"
 bool legacyAllowed() {
   if(millis()-legacySince>=600000) legacyUdp=false;
   return legacyUdp && millis()-legacySince<600000 && !control && !ownerLink.online()
@@ -447,6 +450,7 @@ void runButtonPlan(unsigned long now) {
 }
 
 void handleUsbCommand(const char *message, unsigned long now) {
+  if(message && !strcmp(message,"AUTO STATUS")) { InternetOTA::status(); return; }
   if(message && !strcmp(message,"FACE DEMO")) {
     ToyFace::preview=true;
     return;
@@ -536,6 +540,11 @@ void setup() {
   pinMode(buttonPin, INPUT_PULLUP);
   rgbLedWrite(rgbLedPin, 0, 0, 0);
   loadButtonPlan();
+  pinMode(0, INPUT_PULLUP);
+  if (storageReady) {
+    uint8_t saved = storage.getUChar("speakerVol", 83);
+    if (saved <= 100) microphone.volume = saved;
+  }
   cloudPair.begin();
   setupSpeech();
   WiFi.useStaticBuffers(true);
@@ -543,9 +552,27 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
-  if (strcmp(wifiSsid, "YOUR_WIFI_SSID") != 0) {
-    WiFi.begin(wifiSsid, wifiPassword);
+  if(storageReady) {
+    InternetOTA::begin();
+    if(storage.getBytesLength("staCfg")==sizeof(network))
+      storage.getBytes("staCfg",&network,sizeof(network));
   }
+  network.ssid[32]=network.password[64]=0;
+#if __has_include("wifi_local.h")
+  Serial.println("LOCAL_ONLY_BOOTSTRAP");
+  if(strcmp(wifiSsid,"YOUR_WIFI_SSID") && wifiSsid[0] &&
+     strlen(wifiSsid)<=32 && strlen(wifiPassword)<=64) {
+    ToyNetwork local{};
+    strcpy(local.ssid,wifiSsid);
+    strcpy(local.password,wifiPassword);
+    if(memcmp(&network,&local,sizeof(network))) {
+      network=local;
+      if(!storageReady || storage.putBytes("staCfg",&network,sizeof(network))!=sizeof(network))
+        Serial.println("AUTO network storage failed");
+    }
+  }
+#endif
+  if(network.ssid[0]) WiFi.begin(network.ssid,network.password);
   char deviceName[24];
   snprintf(deviceName, sizeof(deviceName), "Toy-%06lX",
            static_cast<unsigned long>((ESP.getEfuseMac() >> 24) & 0xFFFFFF));
@@ -566,6 +593,46 @@ void setup() {
      state==ESP_OTA_IMG_PENDING_VERIFY) {
     if(storageReady && cryptoReady && psramFound()) esp_ota_mark_app_valid_cancel_rollback();
     else esp_ota_mark_app_invalid_rollback_and_reboot();
+  }
+}
+
+void updateVolume(unsigned long now) {
+  static bool raw=false, down=false, repeated=false, ready=false, volumeDirty=false;
+  static unsigned long changed=0, stepAt=0, dirtyAt=0;
+  static uint8_t observed=microphone.volume;
+  const bool pressed=digitalRead(0)==LOW;
+  if (pressed!=raw) { raw=pressed; changed=now; }
+  int delta=0;
+  if (now-changed>=30) {
+    if (!ready) ready=!raw;
+    if (ready && down!=raw) {
+      down=raw;
+      if (down) { stepAt=now; repeated=false; }
+      else if (!repeated) delta=(changed-stepAt>=550)?-5:5;
+    }
+    if (down && now-stepAt >= (repeated?250UL:550UL)) {
+      delta=-5;
+      repeated=true;
+      stepAt=now;
+    }
+  }
+  if (delta) {
+    microphone.volume=constrain(int(microphone.volume)+delta,0,100);
+    char event[32];
+    snprintf(event,sizeof(event),"VOL CHANGED %u",unsigned(microphone.volume));
+    if (control) emit(event);
+    if (control!=sendToUsb) sendToUsb(event);
+  }
+  if (observed!=microphone.volume) {
+    observed=microphone.volume;
+    dirtyAt=now;
+    volumeDirty=true;
+  }
+  if (volumeDirty && storageReady && now-dirtyAt>=2000 && !microphone.busy() &&
+      !runner.active() && !waitingReply && !voice.pending() && !udpAudio.active()) {
+    volumeDirty=storage.putUChar("speakerVol",observed)!=1;
+    dirtyAt=now;
+    if (volumeDirty) Serial.println("VOL ERR storage");
   }
 }
 
@@ -683,13 +750,19 @@ void loop() {
   const bool connected=up && !lost && (!wasConnected || ip==boundIp);
   if(up) {
     retrySince=now; retryDelay=10000;
-  } else if(now-retrySince>=retryDelay && strcmp(wifiSsid,"YOUR_WIFI_SSID")) {
+  } else if(now-retrySince>=retryDelay && network.ssid[0]) {
     retrySince=now;
     retryDelay=min(uint32_t(60000),retryDelay*2);
-    if(!WiFi.reconnect()) WiFi.begin(wifiSsid,wifiPassword);
+    if(!WiFi.reconnect()) WiFi.begin(network.ssid,network.password);
   }
   if(cryptoReady) ownerLink.poll(connected,pairing,ownerCommand);
   toyOta.poll(ownerLink.online());
+  InternetOTA::poll(connected, storageReady && cryptoReady && !toyOta.busy() &&
+    !ownerLink.engaged() && !control && !bleSerial.peerCount() && !microphone.busy() &&
+    !microphone.hasRecording() && !microphone.dialog && !waitingReply && !runner.active() &&
+    !voice.pending() && !pcmStream.data && !clips.uploading() && !udpAudio.active() &&
+    !cloudPair.ticket(now) && !pairing.buttonRequest() && stableReading==HIGH &&
+    digitalRead(buttonPin)==HIGH && digitalRead(0)==HIGH);
   if(toyOta.busy()) { ToyFace::mode=ToyFace::Update; delay(1); return; }
   if ((control==sendOwner && !ownerLink.online()) ||
       (control==sendToBle && !pairing.allowMicrophone())) dropControl();
@@ -704,6 +777,7 @@ void loop() {
     else udpAudio.poll(pcmStream,acceptAudio,turn);
   }
   updateButton(now);
+  updateVolume(now);
   if (connected && !wasConnected && udp.begin(discoveryPort)) {
     Serial.printf("TRACE wifi rssi=%d power_qdb=%d\n",int(WiFi.RSSI()),int(WiFi.getTxPower()));
     boundIp=ip;

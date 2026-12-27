@@ -23,6 +23,7 @@ out/
 __pycache__/
 *.py[cod]
 *.bin
+!/updates/toy-*.bin
 *.elf
 *.map
 *.hex

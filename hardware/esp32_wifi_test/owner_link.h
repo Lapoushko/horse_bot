@@ -176,6 +176,7 @@ class OwnerLink {
     enrolling=false;
     return ok;
   }
+  bool engaged() { return client.fd()>=0; }
   bool online() const { return phase==Online && !bad; }
   IPAddress peerAddress() { return client.remoteIP(); }
   bool button() const { return phase==Button; }
