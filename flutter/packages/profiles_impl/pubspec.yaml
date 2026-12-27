@@ -1,0 +1,19 @@
+name: profiles_impl
+publish_to: none
+environment:
+  sdk: ^3.7.2
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  database:
+    path: ../database
+  profiles_api:
+    path: ../profiles_api
+  commands_api:
+    path: ../commands_api
+  connection_api:
+    path: ../connection_api
+  settings_ui:
+    path: ../settings_ui
