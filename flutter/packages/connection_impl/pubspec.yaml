@@ -1,0 +1,18 @@
+name: connection_impl
+publish_to: none
+environment:
+  sdk: ^3.7.2
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  connection_api:
+    path: ../connection_api
+  flutter_reactive_ble: 5.4.2
+  reactive_ble_platform_interface: 5.4.2
+  permission_handler: 11.4.0
+  settings_ui:
+    path: ../settings_ui
+  pointycastle: 3.9.1
+  crypto: 3.0.6

@@ -1,0 +1,11 @@
+name: commands_impl
+publish_to: none
+environment:
+  sdk: ^3.7.2
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  commands_api:
+    path: ../commands_api

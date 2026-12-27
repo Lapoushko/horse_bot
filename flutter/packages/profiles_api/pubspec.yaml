@@ -1,0 +1,11 @@
+name: profiles_api
+publish_to: none
+environment:
+  sdk: ^3.7.2
+resolution: workspace
+
+dependencies:
+  commands_api:
+    path: ../commands_api
+  connection_api:
+    path: ../connection_api

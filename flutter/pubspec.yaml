@@ -1,0 +1,50 @@
+name: esp32_toy
+description: "Локальный прототип настроек голосовой игрушки ESP32."
+publish_to: none
+version: 0.1.0+23
+
+environment:
+  sdk: ^3.7.2
+
+workspace:
+  - packages/navigation
+  - packages/database
+  - packages/settings_ui
+  - packages/commands_api
+  - packages/commands_impl
+  - packages/connection_api
+  - packages/connection_impl
+  - packages/profiles_api
+  - packages/profiles_impl
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  commands_impl:
+    path: packages/commands_impl
+  connection_impl:
+    path: packages/connection_impl
+  database:
+    path: packages/database
+  navigation:
+    path: packages/navigation
+  profiles_api:
+    path: packages/profiles_api
+  profiles_impl:
+    path: packages/profiles_impl
+  commands_api:
+    path: packages/commands_api
+  connection_api:
+    path: packages/connection_api
+  speech_to_text: 7.0.0
+  crypto: 3.0.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
