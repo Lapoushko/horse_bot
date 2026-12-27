@@ -11,6 +11,7 @@ export 'src/data/udp_wifi_receiver.dart';
 export 'src/ui/ble_microphone.dart';
 export 'src/ui/toy_event.dart';
 export 'src/ui/toy_volume.dart';
+export 'src/ui/wifi_setup.dart';
 export 'src/ui/ble_connection_view_model.dart';
 export 'src/ui/wifi_receive_view_model.dart';
 

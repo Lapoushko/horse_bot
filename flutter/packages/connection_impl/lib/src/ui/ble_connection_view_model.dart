@@ -235,7 +235,7 @@ class BleConnectionViewModel extends ChangeNotifier {
                       name: device?.name,
                       onMtu: (n) => _chunk = (n - 3).clamp(20, _limit),
                     )..addListener(notifyListeners);
-                unawaited(mic.enable(allowPairing: false));
+                mic.initialAuth = mic.enable(allowPairing: false);
                 _ready = true;
                 _handshakeTimer?.cancel();
                 _connectionResult?.complete(true);
@@ -247,6 +247,7 @@ class BleConnectionViewModel extends ChangeNotifier {
               } else if (line.startsWith('MIC ') ||
                   line.startsWith('PAIR ') ||
                   line.startsWith('AUTH ') ||
+                  line.startsWith('NET ') ||
                   line.startsWith('VOL ') ||
                   line.startsWith('AUDIO ')) {
                 microphone?.receive(line);

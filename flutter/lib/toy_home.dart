@@ -13,6 +13,7 @@ import 'package:profiles_impl/profiles_impl.dart';
 
 import 'reply_audio.dart';
 import 'toy_volume_control.dart';
+import 'wifi_setup_page.dart';
 import 'profile_voice_settings.dart';
 import 'phrase_input.dart';
 import 'phrase_resolver.dart';
@@ -351,6 +352,79 @@ class _ToyHomeState extends State<ToyHome> {
   bool _hasBluetoothBoard(ToyProfile profile) =>
       _ble.hasBoard && profile.bluetoothDevice?.id == _ble.device?.id;
 
+  bool _wantSetup = false;
+  bool _openingSetup = false;
+
+  Future<void> _setupWifi(ToyProfile profile) async {
+    if (_openingSetup) return;
+    if (_activeMic?.busy == true ||
+        _activeMic?.turn != null ||
+        _activeMic?.stage == DialogStage.recording ||
+        _wifi.isStarting) {
+      _recordingStatus =
+          'Дождитесь окончания подключения или голосового запроса.';
+      return;
+    }
+    if (profile.preferredTransport != ToyTransport.bluetooth) {
+      if (!await _changeTransport(ToyTransport.bluetooth) || !mounted) return;
+    }
+    if (!_hasBluetoothBoard(_viewModel.selectedProfile)) {
+      _wantSetup = true;
+      final device = profile.bluetoothDevice;
+      if (device != null) {
+        await _connectBluetooth(_viewModel.selectedProfile, device);
+      } else {
+        _recordingStatus =
+            'Выберите игрушку в списке Bluetooth для настройки Wi-Fi.';
+        await _ble.startScan();
+      }
+      return;
+    }
+    final mic = _ble.microphone;
+    if (mic == null) return;
+    await mic.initialAuth;
+    if (!mounted || !identical(mic, _ble.microphone)) return;
+    if (!mic.armed) await mic.enable();
+    if (!mounted || !identical(mic, _ble.microphone)) return;
+    final net = mic.networks;
+    if (_openingSetup) return;
+    if (net == null) {
+      _recordingStatus =
+          mic.armed ? 'Для настройки нужна прошивка с NET=1.' : mic.status;
+      return;
+    }
+    _wantSetup = false;
+    _openingSetup = true;
+    final connected = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => WifiSetupPage(net)),
+    );
+    _openingSetup = false;
+    if (!mounted || connected != true || !identical(mic, _ble.microphone)) {
+      return;
+    }
+    if (mic.busy || mic.turn != null || mic.stage == DialogStage.recording) {
+      _recordingStatus =
+          'Сеть сохранена. Перейду на Wi-Fi после окончания диалога.';
+      while (mic.busy ||
+          mic.turn != null ||
+          mic.stage == DialogStage.recording) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (!mounted ||
+            !identical(mic, _ble.microphone) ||
+            _openingSetup ||
+            _viewModel.selectedProfile.id != profile.id) {
+          return;
+        }
+      }
+    }
+    if (await _changeTransport(ToyTransport.wifi) && mounted) {
+      _recordingStatus =
+          'Ищу игрушку по Wi-Fi. Подключите телефон к той же сети.';
+      await _wifi.start();
+    }
+  }
+
   Future<void> _connectBluetooth(ToyProfile profile, ToyDevice device) async {
     setState(() {
       _pairingState = PairingState.connecting;
@@ -375,6 +449,47 @@ class _ToyHomeState extends State<ToyHome> {
       }
     }
     if (!_hasBluetoothBoard(_viewModel.selectedProfile)) return;
+    final local = _ble.microphone;
+    if (local != null) {
+      await local.initialAuth;
+      if (!mounted || !identical(local, _ble.microphone)) return;
+      if (!local.armed) await local.enable();
+      if (!mounted || !identical(local, _ble.microphone) || !local.armed) {
+        return;
+      }
+      if (_wantSetup) {
+        await _setupWifi(_viewModel.selectedProfile);
+        return;
+      }
+      if (local.networks != null &&
+          (local.firstPair || profile.bluetoothDevice?.id != device.id)) {
+        final setup = await showDialog<bool>(
+          context: context,
+          builder:
+              (ctx) => AlertDialog(
+                title: const Text('Настроить Wi-Fi игрушки?'),
+                content: const Text(
+                  'Выберите сеть 2,4 ГГц через Bluetooth. Это можно сделать и позже в разделе «Связь».',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Позже'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Настроить'),
+                  ),
+                ],
+              ),
+        );
+        if (!mounted || !identical(local, _ble.microphone)) return;
+        if (setup == true) {
+          await _setupWifi(_viewModel.selectedProfile);
+          return;
+        }
+      }
+    }
     if (_session == null && _ble.microphone != null) {
       await _pairToy();
       if (!mounted || _session == null) return;
@@ -445,6 +560,7 @@ class _ToyHomeState extends State<ToyHome> {
 
   Future<bool> _changeTransport(ToyTransport transport) async {
     if (transport == ToyTransport.wifi) {
+      _wantSetup = false;
       await _ble.microphone?.release();
       if (!mounted) {
         return false;
@@ -729,6 +845,7 @@ class _ToyHomeState extends State<ToyHome> {
                           _pendingRecording = null;
                           _recordingStatus = null;
                           _ble.disconnect();
+                          _wantSetup = false;
                           _wifi.stop();
                           _viewModel.selectProfile(index);
                         },
@@ -823,6 +940,25 @@ class _ToyHomeState extends State<ToyHome> {
                     onChanged: saving ? null : _changeTransport,
                   ),
                   if (mic != null && mic.armed) ToyVolumeControl(mic.speaker),
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.settings_input_antenna_rounded),
+                      title: const Text('Wi-Fi игрушки'),
+                      subtitle: Text(
+                        useBle && mic?.armed == true && mic?.networks == null
+                            ? 'Нужна прошивка с NET=1'
+                            : 'Настроить сети 2,4 ГГц через Bluetooth',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap:
+                          saving ||
+                                  (useBle &&
+                                      mic?.armed == true &&
+                                      mic?.networks == null)
+                              ? null
+                              : () => _setupWifi(profile),
+                    ),
+                  ),
                   if (useBle && _hasBluetoothBoard(profile)) ...[
                     if (_pairingState case final state?)
                       Text(_pairingStatus ?? state.label),
