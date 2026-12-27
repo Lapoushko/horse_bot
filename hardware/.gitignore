@@ -1,0 +1,36 @@
+# Local configuration and credentials
+wifi_local.h
+secrets.h
+.env*
+*.key
+*.pem
+*.p12
+*.ota
+*.token
+# Recordings and fixtures
+*.wav
+*.pcm
+*.raw
+*.mp3
+*.m4a
+# Build, crash output and caches
+build*/
+out/
+.cache/
+.venv/
+.pio/
+.vscode/
+__pycache__/
+*.py[cod]
+*.bin
+*.elf
+*.map
+*.hex
+*.o
+*.a
+*.log
+*.zip
+*.7z
+*.dump
+*.dmp
+coredump*

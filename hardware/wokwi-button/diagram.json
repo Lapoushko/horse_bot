@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "author": "",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-breadboard", "id": "bb", "top": 0, "left": 0, "attrs": {} },
+    { "type": "board-esp32-s3-devkitc-1", "id": "esp", "top": 2, "left": 646, "attrs": {} },
+    {
+      "type": "wokwi-pushbutton-6mm",
+      "id": "button",
+      "top": 61.6,
+      "left": 442.8,
+      "rotate": 90,
+      "attrs": { "color": "black", "key": "B", "xray": "1" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+    [ "button:1.l", "bb:47t.b", "", [ "$bb" ] ],
+    [ "button:2.l", "bb:45t.b", "", [ "$bb" ] ],
+    [ "button:1.r", "bb:47t.e", "", [ "$bb" ] ],
+    [ "button:2.r", "bb:45t.e", "", [ "$bb" ] ],
+    [ "bb:47t.a", "esp:4", "green", [ "v-58", "h144", "v48" ] ],
+    [ "bb:45t.a", "esp:GND.1", "black", [ "v-77", "h176", "v236" ] ]
+  ],
+  "dependencies": {}
+}

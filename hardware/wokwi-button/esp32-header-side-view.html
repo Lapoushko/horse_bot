@@ -1,0 +1,35 @@
+<div id="esp-header-side-view">
+  <style>
+    #esp-header-side-view {
+      display: grid;
+      grid-template-columns: minmax(112px, 144px) minmax(0, 1fr);
+      column-gap: 16px;
+      align-items: start;
+      max-width: 470px;
+    }
+    #esp-header-side-view svg { width: 100%; height: 224px; }
+    #esp-header-side-view .labels {
+      display: grid;
+      grid-template-rows: 53px 32px 38px 80px;
+      align-items: center;
+      margin: 0;
+    }
+  </style>
+  <svg viewBox="0 0 144 224" preserveAspectRatio="none" role="img" aria-labelledby="esp-header-side-title">
+    <title id="esp-header-side-title">Вид сбоку: короткий конец припаян над платой, жёлтый пластик под платой, разъём провода надет на длинный конец снизу</title>
+    <path d="M37 130V194 Q37 209 58 211L115 211" fill="none" stroke="var(--yellow)" stroke-width="4" stroke-linecap="round"/>
+    <path d="M37 29V152 M99 29V152" fill="none" stroke="var(--foreground)" stroke-width="4" stroke-linecap="round"/>
+    <rect x="17" y="61" width="103" height="13" rx="2" fill="var(--green)"/>
+    <path d="M29 61h16l-6-10h-4z M91 61h16l-6-10h-4z" fill="var(--muted-foreground)"/>
+    <rect x="24" y="75" width="88" height="21" rx="3" fill="var(--yellow)"/>
+    <rect x="27" y="117" width="20" height="53" rx="3" fill="var(--foreground)"/>
+    <path d="M32 121h10v20H32z" fill="var(--background)" opacity=".32"/>
+    <path d="M112 42h24 M121 67h15 M114 86h22 M49 153h35" fill="none" stroke="var(--muted-foreground)" stroke-width="1"/>
+  </svg>
+  <div class="labels">
+    <div><strong>Короткий конец</strong><br>Место пайки сверху</div>
+    <div><strong>Плата ESP32</strong></div>
+    <div><strong>Жёлтый пластик</strong><br>Под платой</div>
+    <div><strong>Длинный конец</strong><br>Разъём «мама» надевается снизу</div>
+  </div>
+</div>
