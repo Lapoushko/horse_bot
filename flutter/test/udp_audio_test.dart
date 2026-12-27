@@ -24,7 +24,11 @@ void main() {
         (s) async {
           switch (s) {
             case 'CAPS':
-              mic.receive('CAPS 2 STREAM=1 WIN=8 BIN=480 UDP=1');
+              mic.receive('CAPS 2 STREAM=1 WIN=8 BIN=480 UDP=1 VOL=1');
+            case 'AUDIO STATUS':
+              mic.receive('AUDIO idle volume=83 mode=dialog');
+            case 'AUDIO VOLUME 75':
+              mic.receive('AUDIO playing volume=75 mode=dialog');
             case 'REQUEST':
               mic.receive('TURN Q19');
             case 'STREAM Q19 BEGIN 4802 8192':
@@ -49,7 +53,14 @@ void main() {
         if (event != RawSocketEvent.read) return;
         final packet = receiver.receive()!.data;
         expect(ByteData.sublistView(packet).getUint32(0), next);
-        if (next == 0) mic.receive('AUDIO PLAYING');
+        if (next == 0) {
+          mic.receive('AUDIO PLAYING');
+          mic.speaker.change(75);
+          expect(mic.speaker.value, 75);
+          mic.receive('VOL CHANGED 80');
+          expect(mic.speaker.value, 80);
+          expect(mic.turn, 'Q19');
+        }
         next += packet.length - 20;
         if (next == 4800 || next == 4802) mic.receive('STREAM ACK Q19 $next 2');
         if (next == 4802) ack.complete();

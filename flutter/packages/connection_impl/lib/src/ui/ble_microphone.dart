@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import 'audio_repository.dart';
 import 'toy_event.dart';
+import 'toy_volume.dart';
 import 'voice_stream.dart';
 import 'udp_audio.dart';
 import 'mic_transport.dart';
@@ -101,6 +102,20 @@ class ToyConnectionController extends ChangeNotifier {
     await _expect('PROTO 2', 'PROTO 2 OK');
     v2 = true;
     final options = caps.split(' ');
+    bool volumeSupported = false;
+    if (options.contains('VOL=1')) {
+      try {
+        final current = await _exchange(
+          'CAPS',
+          (line) => line.startsWith('CAPS ') || line.startsWith('ERR '),
+          timeout: const Duration(seconds: 2),
+        );
+        volumeSupported = current.split(' ').contains('VOL=1');
+      } on TimeoutException {
+        // A missing optional capability must not disable voice.
+      }
+    }
+
     mudp = wifi && peer != null && options.contains('MUDP=1');
     raw = wifi && options.contains('RAW=1');
     streaming = false;
@@ -126,6 +141,7 @@ class ToyConnectionController extends ChangeNotifier {
     }
     await _expect('AUDIO DIALOG', 'AUDIO DIALOG OK');
     dialog = armed = voiceAvailable = true;
+    if (volumeSupported) speaker.start();
     downloadOverWifi = false;
     _report('ESP32 v2 готова. Нажми кнопку для записи и ещё раз для отправки.');
     return true;
@@ -410,7 +426,7 @@ class ToyConnectionController extends ChangeNotifier {
   bool _uploadingVoice = false;
   bool voiceAvailable = false;
   bool dialog = false;
-  int volume = 100;
+  late final speaker = ToyVolume(send);
   String? voiceStatus;
   static const maxVoiceBytes = AudioRepository.maxVoiceBytes;
   static final _audioState = RegExp(
@@ -547,6 +563,7 @@ class ToyConnectionController extends ChangeNotifier {
 
   void receive(String line) {
     if (_closed) return;
+    if (speaker.receive(line)) return;
     _transfer?.receive(line);
     if (line.startsWith('MIC UDP ')) return;
     final state = ToyEvent.parse(line);
@@ -847,7 +864,7 @@ class ToyConnectionController extends ChangeNotifier {
       throw const FormatException('ESP32 отклонила аудиокоманду.');
     }
     voiceAvailable = true;
-    volume = int.parse(state[2]!).clamp(0, 100);
+
     dialog = state[3] == 'dialog';
     if (!_closed) notifyListeners();
     return state[1]!;
@@ -868,19 +885,6 @@ class ToyConnectionController extends ChangeNotifier {
       );
     } catch (_) {
       _reportVoice('Не удалось изменить режим ESP32.');
-    }
-  }
-
-  void previewVolume(double level) {
-    volume = level.round();
-    if (!_closed) notifyListeners();
-  }
-
-  Future<void> setVolume(int level) async {
-    try {
-      await _audioCommand('AUDIO VOLUME $level');
-    } catch (_) {
-      _reportVoice('Не удалось изменить громкость ESP32.');
     }
   }
 
@@ -1100,6 +1104,7 @@ class ToyConnectionController extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    speaker.dispose();
     _transfer?.cancel();
     unawaited(_lines.close());
     unawaited(_recordings.close());

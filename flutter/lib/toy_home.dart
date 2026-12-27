@@ -12,6 +12,7 @@ import 'package:profiles_api/profiles_api.dart';
 import 'package:profiles_impl/profiles_impl.dart';
 
 import 'reply_audio.dart';
+import 'toy_volume_control.dart';
 import 'profile_voice_settings.dart';
 import 'phrase_input.dart';
 import 'phrase_resolver.dart';
@@ -759,6 +760,8 @@ class _ToyHomeState extends State<ToyHome> {
               ToySection.commands => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (mic != null && mic.armed)
+                    ToyVolumeControl(mic.speaker, compact: true),
                   if (endpoint != null &&
                       CloudPhraseResolver.supportsLogin(endpoint))
                     TextButton(
@@ -819,6 +822,7 @@ class _ToyHomeState extends State<ToyHome> {
                             : (device) => _connectBluetooth(profile, device),
                     onChanged: saving ? null : _changeTransport,
                   ),
+                  if (mic != null && mic.armed) ToyVolumeControl(mic.speaker),
                   if (useBle && _hasBluetoothBoard(profile)) ...[
                     if (_pairingState case final state?)
                       Text(_pairingStatus ?? state.label),

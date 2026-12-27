@@ -247,6 +247,7 @@ class BleConnectionViewModel extends ChangeNotifier {
               } else if (line.startsWith('MIC ') ||
                   line.startsWith('PAIR ') ||
                   line.startsWith('AUTH ') ||
+                  line.startsWith('VOL ') ||
                   line.startsWith('AUDIO ')) {
                 microphone?.receive(line);
               } else {
