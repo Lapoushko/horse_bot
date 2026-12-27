@@ -1,0 +1,8 @@
+/.venv-server/
+/__pycache__/
+/*.py[cod]
+/*.wav
+/*.pcm
+/*.key
+/.env*
+/models/
