@@ -9,6 +9,7 @@ class ToyMicrophone {
  public:
   using Reply = void (*)(const char *);
 
+  bool hasRecording() const { return samples!=0; }
   bool active() const { return recording; }
   unsigned long id() const { return recordingId; }
   void abortRecord() {
@@ -23,10 +24,10 @@ class ToyMicrophone {
   int facePeak=0;
   // Board-specific output ceiling, downstream of volume/EQ and the face meter.
   // Full-amplitude phone replies reset this USB-powered prototype.
-  static constexpr int outputPercent=40;
+  static constexpr int outputPercent=80;
   bool busy() const { return recording || playback; }
   bool armed() const { return buttonArmed; }
-  uint8_t volume = 100;
+  uint8_t volume = 83;
   uint8_t eq = 1;
   bool dialog = false;
   PcmRing ring;
