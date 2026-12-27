@@ -1,0 +1,10 @@
+{
+  "lifecycleRules": [
+    {
+      "id": "ExpireToyDialogue",
+      "enabled": true,
+      "filter": {"prefix": "dialogue/"},
+      "expiration": {"days": "2"}
+    }
+  ]
+}
