@@ -7,6 +7,7 @@ MicUdp micUdp;
 
 OwnerLink ownerLink;
 Clips clips;
+SiteActions siteActions;
 using Sink = ToyMicrophone::Reply;
 Sink control = nullptr;
 bool otaControlFree() { return !control; }
@@ -47,6 +48,7 @@ void dropControl() {
   streamStats("disconnect");
   streamEnabled=false;
   control=nullptr;
+  siteActions.clear();
   cancelTurn();
   microphone.abortRecord();
   microphone.dialog=bleDialog=false;
@@ -61,6 +63,9 @@ bool playSlot(uint8_t slot) {
   return true;
 }
 void setupSpeech() {
+  runner.sites=&siteActions;
+  runner.siteSink=emit;
+  runner.siteRandom=[]()->uint32_t{return esp_random();};
   runner.speak=playSlot;
   runner.speaking=[](){return microphone.speaking();};
   runner.silence=[](){microphone.stopPlayback();};
@@ -113,7 +118,9 @@ void runV2(const char *json,unsigned long now) {
     error="ERR busy";
   else {
     error=PlanRunner::decode(cJSON_GetObjectItemCaseSensitive(root,"steps"),plan,
-                              cJSON_GetObjectItemCaseSensitive(root,"clips"));
+                              cJSON_GetObjectItemCaseSensitive(root,"clips"),
+                              cJSON_GetObjectItemCaseSensitive(root,"sites"),
+                              control==sendToUsb?nullptr:&siteActions);
     for(size_t i=0;!error && i<plan.count;i++)
       if(plan.clip[i] && !clips.has(plan.clip[i])) error="ERR unavailable";
   }
@@ -298,8 +305,8 @@ bool dialogCommand(const char *s,unsigned long now,Sink send) {
   const bool radio=send==sendToBle;
   if(!strcmp(s,"CAPS")) {
     char msg[128];
-    snprintf(msg,sizeof(msg),"CAPS 2 WIFI=1 WAV=1 SAY=1 TURN=1 MTU=%u CHUNK=300 STREAM=1 WIN=8 BIN=%u UDP=%u RAW=%u MUDP=%u VOL=1 NET=%u",
-             unsigned(radio?pairing.mtu():0),send==sendOwner?480u:0u,radio?0u:1u,radio?0u:1u,send==sendOwner?1u:0u,radio?1u:0u);
+    snprintf(msg,sizeof(msg),"CAPS 2 WIFI=1 WAV=1 SAY=1 TURN=1 MTU=%u CHUNK=300 STREAM=1 WIN=8 BIN=%u UDP=%u RAW=%u MUDP=%u VOL=1 NET=%u SITE=%u",
+             unsigned(radio?pairing.mtu():0),send==sendOwner?480u:0u,radio?0u:1u,radio?0u:1u,send==sendOwner?1u:0u,radio?1u:0u,send==sendToUsb?0u:1u);
     send(msg); return true;
   }
   if(!strcmp(s,"PROTO 2")) {
@@ -322,6 +329,10 @@ bool dialogCommand(const char *s,unsigned long now,Sink send) {
   if(send!=control) { send("ERR controlled"); return true; }
   timedV2();
   if(!strcmp(s,"PING")) send("PONG");
+  else if(!strncmp(s,"SITE ",5)){
+    if(send!=sendOwner && send!=sendToBle) send("SITE ERR transport");
+    else siteActions.command(s+5,now,turn[0] || runner.active() || microphone.busy(),send);
+  }
   else if(!strncmp(s,"STREAM ",7)) streamCommand(s+7);
   else if(!strcmp(s,"RELEASE")) { dropControl(); send("RELEASE OK"); }
   else if(!strcmp(s,"MIC STATUS")) microphone.command(s,statusV2);

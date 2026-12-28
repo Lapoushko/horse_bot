@@ -2,12 +2,16 @@
 
 #include <Arduino.h>
 #include <cJSON.h>
+#include "site_actions.h"
 
 class PlanRunner {
  public:
   static constexpr size_t maxSteps = 16;
   using Report = void (*)(const char *);
-  static constexpr uint8_t say = 4;
+  static constexpr uint8_t say = 4, site = 8;
+  SiteActions *sites=nullptr;
+  SiteActions::Sink siteSink=nullptr;
+  SiteActions::Random siteRandom=nullptr;
   bool (*speak)(uint8_t) = nullptr;
   bool (*speaking)() = nullptr;
   void (*silence)() = nullptr;
@@ -16,23 +20,33 @@ class PlanRunner {
     uint8_t steps[maxSteps] = {};
     uint8_t count = 0;
     uint8_t clip[maxSteps] = {};
+    uint8_t slot[maxSteps] = {};
   };
 
   explicit PlanRunner(int ledPin) : ledPin(ledPin) {}
 
-  static const char *decode(const cJSON *steps, Plan &decoded, const cJSON *clips=nullptr) {
+  static const char *decode(const cJSON *steps, Plan &decoded, const cJSON *clips=nullptr,
+                            const cJSON *refs=nullptr, const SiteActions *catalog=nullptr) {
     const int count = cJSON_GetArraySize(steps);
     if (!cJSON_IsArray(steps) || count < 1 || count > int(maxSteps)) {
       return "ERR Expected 1 to 16 steps";
     }
     Plan candidate;
-    int speechCount=0;
+    int speechCount=0,siteCount=0;
+    if(refs && (!catalog || !cJSON_IsArray(refs))) return "ERR sites";
     uint8_t used=0;
     if (clips && !cJSON_IsArray(clips)) return "ERR clips";
     for (int i = 0; i < count; ++i) {
       candidate.steps[i] = parseStep(cJSON_GetArrayItem(steps, i));
       if (candidate.steps[i] == 0) {
         return "ERR Invalid step";
+      }
+      if (candidate.steps[i] & site) {
+        if(!catalog || !refs) return "ERR sites";
+        const auto *ref=cJSON_GetArrayItem(refs,siteCount++);
+        if(!cJSON_IsNumber(ref) || ref->valuedouble!=ref->valueint ||
+           !catalog->allowed(ref->valueint)) return "ERR site_unavailable";
+        candidate.slot[i]=ref->valueint;
       }
       if (candidate.steps[i] & say) {
         const auto *id=cJSON_GetArrayItem(clips,speechCount++);
@@ -43,6 +57,7 @@ class PlanRunner {
       }
     }
     if (clips && speechCount!=cJSON_GetArraySize(clips)) return "ERR clips";
+    if(refs && siteCount!=cJSON_GetArraySize(refs)) return "ERR sites";
     candidate.count = count;
     decoded = candidate;
     return nullptr;
@@ -54,7 +69,8 @@ class PlanRunner {
     }
     for (size_t i = 0; i < candidate.count; ++i) {
       const uint8_t step = candidate.steps[i];
-      if (step == 0 || (step & ~(dance | blink | say)) != 0 ||
+      if (step == 0 || (step & ~(dance | blink | say | site)) != 0 ||
+          ((step & site) && !candidate.slot[i]) ||
           ((step & say) && !candidate.clip[i])) {
         return false;
       }
@@ -82,6 +98,10 @@ class PlanRunner {
       report("ERR No valid plan");
       return;
     }
+    for(unsigned i=0;i<candidate.count;i++){
+      if((candidate.steps[i]&site) && (!sites || !siteSink || !siteRandom ||
+          !sites->allowed(candidate.slot[i]))) return report("ERR site_unavailable");
+    }
     plan = candidate;
     this->report = report;
     this->legacyBlink = legacyBlink && plan.count == 1 && plan.steps[0] == blink;
@@ -99,15 +119,16 @@ class PlanRunner {
   bool active() const { return plan.count != 0; }
   bool blinking() const { return runningActions & blink; }
 
-  bool stop() {
+  bool stop(const char *error="ERR Stopped") {
     if (!active()) {
       return false;
     }
+    if ((runningActions & site) && sites) sites->cancel(siteSink);
     if ((runningActions & say) && silence) silence();
     plan.count = 0;
     runningActions = 0;
     setLight(false);
-    report("ERR Stopped");
+    report(error);
     return true;
   }
 
@@ -116,7 +137,21 @@ class PlanRunner {
       return;
     }
     const unsigned long elapsed = now - stepStartedAt;
+    if(runningActions & site){
+      switch(sites->poll(now,siteSink)){
+        case SiteActions::Waiting: break;
+        case SiteActions::Success:
+          runningActions &= ~site;
+          reportAction("DONE","open_site");
+          break;
+        case SiteActions::Denied: stop("ERR site_denied"); return;
+        case SiteActions::Unavailable: stop("ERR site_unavailable"); return;
+        case SiteActions::Timeout: stop("ERR site_timeout"); return;
+        default: stop("ERR site_unknown"); return;
+      }
+    }
     for (const auto &action : actions) {
+      if(action.bit==site) continue;
       const unsigned long duration = legacyBlink ? 500 : action.durationMs;
       if ((runningActions & action.bit) &&
           (action.bit == say ? !speaking() : elapsed >= duration)) {
@@ -146,7 +181,7 @@ class PlanRunner {
     unsigned long durationMs;
   };
 
-  static constexpr Action actions[] = {{"dance", dance, 3000}, {"blink", blink, 1000}, {"say", say, 0}};
+  static constexpr Action actions[] = {{"dance", dance, 3000}, {"blink", blink, 1000}, {"say", say, 0}, {"open_site", site, 0}};
 
   static uint8_t parseStep(const cJSON *step) {
     if (!cJSON_IsArray(step)) {
@@ -195,6 +230,9 @@ class PlanRunner {
     if ((runningActions & say) && (!speak || !speaking || !speak(plan.clip[stepIndex]))) {
       stop();
       return;
+    }
+    if((runningActions & site) && !sites->start(plan.slot[stepIndex],now,siteSink,siteRandom)){
+      stop("ERR site_unavailable"); return;
     }
     stepStartedAt = now;
     setLight(runningActions & blink);
