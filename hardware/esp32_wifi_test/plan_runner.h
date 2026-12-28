@@ -136,7 +136,7 @@ class PlanRunner {
     if (!active()) {
       return;
     }
-    const unsigned long elapsed = now - stepStartedAt;
+    const uint32_t elapsed = planElapsedMs(now, stepStartedAt);
     if(runningActions & site){
       switch(sites->poll(now,siteSink)){
         case SiteActions::Waiting: break;

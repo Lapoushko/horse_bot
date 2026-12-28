@@ -3,6 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
+// Steps last seconds, well below half the uint32_t clock range.
+// A small backward tick is stale. A forward tick across wrap stays small.
+inline uint32_t planElapsedMs(uint32_t now, uint32_t start) {
+  const uint32_t delta = now - start;
+  return delta < 0x80000000u ? delta : 0u;
+}
+
 // The authenticated controller resolves opaque IDs. No URLs, shell strings or credentials.
 class SiteActions {
  public:
@@ -94,7 +101,7 @@ class SiteActions {
   Outcome outcome=Waiting;
   uint32_t started=0;
   char ticket[33]{};
-  bool expired(uint32_t now) const {return now-started >= (remote?20000u:8000u);}
+  bool expired(uint32_t now) const {return planElapsedMs(now,started) >= (remote?20000u:8000u);}
   static bool token(const char *&p,char *out){
     unsigned n=0;
     while(*p && *p!=' '){

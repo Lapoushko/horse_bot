@@ -3,7 +3,7 @@
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <time.h>
-#define TOY_VERSION 4
+#define TOY_VERSION 5
 #define TOY_STR1(x) #x
 #define TOY_STR(x) TOY_STR1(x)
 
