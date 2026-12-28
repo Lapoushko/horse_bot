@@ -1,7 +1,7 @@
 name: esp32_toy
 description: "Локальный прототип настроек голосовой игрушки ESP32."
 publish_to: none
-version: 0.1.0+24
+version: 0.1.0+25
 
 environment:
   sdk: ^3.7.2

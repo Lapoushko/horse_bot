@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'audio_repository.dart';
 import 'toy_event.dart';
 import 'toy_volume.dart';
+import 'wifi_setup.dart';
 import 'voice_stream.dart';
 import 'udp_audio.dart';
 import 'mic_transport.dart';
@@ -142,6 +143,12 @@ class ToyConnectionController extends ChangeNotifier {
     await _expect('AUDIO DIALOG', 'AUDIO DIALOG OK');
     dialog = armed = voiceAvailable = true;
     if (volumeSupported) speaker.start();
+    if (!wifi && _authorizedBle && options.contains('NET=1')) {
+      networks = WifiSetup((command) async {
+        if (_closed || !_authorizedBle || wifi) return false;
+        return send(command);
+      });
+    }
     downloadOverWifi = false;
     _report('ESP32 v2 готова. Нажми кнопку для записи и ещё раз для отправки.');
     return true;
@@ -426,6 +433,10 @@ class ToyConnectionController extends ChangeNotifier {
   bool _uploadingVoice = false;
   bool voiceAvailable = false;
   bool dialog = false;
+  Future<void>? initialAuth;
+  bool _authorizedBle = false;
+  bool firstPair = false;
+  WifiSetup? networks;
   late final speaker = ToyVolume(send);
   String? voiceStatus;
   static const maxVoiceBytes = AudioRepository.maxVoiceBytes;
@@ -530,6 +541,8 @@ class ToyConnectionController extends ChangeNotifier {
       if (name?.startsWith('Toy-') == true) {
         await _keys.invokeMethod<void>('write', {'id': name, 'key': key});
       }
+      _authorizedBle = !wifi;
+      firstPair = enrolling;
       if (await negotiate()) {
         return;
       }
@@ -563,6 +576,10 @@ class ToyConnectionController extends ChangeNotifier {
 
   void receive(String line) {
     if (_closed) return;
+    if (line.startsWith('NET ')) {
+      networks?.receive(line);
+      return;
+    }
     if (speaker.receive(line)) return;
     _transfer?.receive(line);
     if (line.startsWith('MIC UDP ')) return;
@@ -1104,6 +1121,7 @@ class ToyConnectionController extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    networks?.close();
     speaker.dispose();
     _transfer?.cancel();
     unawaited(_lines.close());
