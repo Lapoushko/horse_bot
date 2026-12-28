@@ -1,7 +1,7 @@
 name: esp32_toy
 description: "Локальный прототип настроек голосовой игрушки ESP32."
 publish_to: none
-version: 0.1.0+25
+version: 0.1.0+26
 
 environment:
   sdk: ^3.7.2
@@ -40,6 +40,7 @@ dependencies:
     path: packages/connection_api
   speech_to_text: 7.0.0
   crypto: 3.0.6
+  url_launcher: 6.3.1
 
 dev_dependencies:
   flutter_test:

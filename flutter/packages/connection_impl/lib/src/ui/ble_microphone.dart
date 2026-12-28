@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'audio_repository.dart';
 import 'toy_event.dart';
 import 'toy_volume.dart';
+import 'site_session.dart';
 import 'wifi_setup.dart';
 import 'voice_stream.dart';
 import 'udp_audio.dart';
@@ -52,6 +53,17 @@ class ToyConnectionController extends ChangeNotifier {
   }
 
   bool streaming = false;
+  SiteSession? sites;
+  bool get canRegisterSites =>
+      !_closed &&
+      armed &&
+      turn == null &&
+      !busy &&
+      stage != DialogStage.recording;
+  Future<void> registerSites(List<SiteBinding> entries) async {
+    await sites?.register(entries, () => canRegisterSites);
+  }
+
   var metrics = <String, String>{};
   final clock = Stopwatch();
   void mark(String label) {
@@ -142,6 +154,7 @@ class ToyConnectionController extends ChangeNotifier {
     }
     await _expect('AUDIO DIALOG', 'AUDIO DIALOG OK');
     dialog = armed = voiceAvailable = true;
+    if (options.contains('SITE=1')) sites = SiteSession(send);
     if (volumeSupported) speaker.start();
     if (!wifi && _authorizedBle && options.contains('NET=1')) {
       networks = WifiSetup((command) async {
@@ -225,8 +238,10 @@ class ToyConnectionController extends ChangeNotifier {
   Future<void> perform(
     int generation,
     List<List<String>> steps,
-    List<Uint8List> clips,
-  ) async {
+    List<Uint8List> clips, {
+    int? siteSlot,
+    SiteDispatch? dispatch,
+  }) async {
     final ref = turn;
     if (ref == null || _closed || generation != replyGeneration || busy) {
       return;
@@ -280,7 +295,16 @@ class ToyConnectionController extends ChangeNotifier {
           end.complete(false);
           return;
         }
+        if (siteSlot != null &&
+            s.startsWith('SITE ERR ') &&
+            s != 'SITE ERR stale') {
+          sites?.cancel();
+          reason = 'Игрушка отклонила команду сайта.';
+          end.complete(false);
+          return;
+        }
         if (s == (steps.isEmpty ? 'AUDIO DONE' : 'PLAN $id PLAN DONE')) {
+          if (siteSlot != null) sites?.cancel();
           end.complete(true);
         } else if (s.startsWith('STREAM ERR ') ||
             s.startsWith('PLAN $id ERR ') ||
@@ -288,7 +312,15 @@ class ToyConnectionController extends ChangeNotifier {
             s.startsWith('AUDIO ERR ') ||
             s == 'AUDIO STOPPED' ||
             s == 'AUDIO TIMEOUT') {
-          reason = s;
+          reason =
+              siteSlot == null
+                  ? s
+                  : s.endsWith('site_unavailable')
+                  ? 'Исполнитель недоступен.'
+                  : s.endsWith('site_denied')
+                  ? 'Действие запрещено.'
+                  : 'Нет подтверждения открытия. Проверьте браузер.';
+          sites?.cancel();
           end.complete(false);
         }
       },
@@ -359,8 +391,22 @@ class ToyConnectionController extends ChangeNotifier {
       }
       if (steps.isNotEmpty) {
         final payload = const PlanRepository().encode(
-          ToyPlan(id, ref, steps, clips.length),
+          ToyPlan(
+            id,
+            ref,
+            steps,
+            clips.length,
+            sites: [if (siteSlot != null) siteSlot],
+          ),
         );
+        if (siteSlot != null) {
+          if (sites == null || dispatch == null) {
+            throw const FormatException(
+              'Требуется прошивка с поддержкой сайтов.',
+            );
+          }
+          sites!.arm(siteSlot, dispatch);
+        }
         if (utf8.encode(payload).length > 511 || !await send(payload)) {
           throw const FormatException('Не удалось передать план ESP32.');
         }
@@ -372,7 +418,12 @@ class ToyConnectionController extends ChangeNotifier {
       }
       _reportVoice('Жду завершения на ESP32…');
       if (!await end.future.timeout(
-        Duration(seconds: 8 + steps.length * 3 + clips.length * 31),
+        Duration(
+          seconds:
+              (siteSlot == null ? 8 : 35) +
+              steps.length * 3 +
+              clips.length * 31,
+        ),
       )) {
         throw FormatException(reason ?? 'Связь с ESP32 прервана.');
       }
@@ -400,6 +451,7 @@ class ToyConnectionController extends ChangeNotifier {
       }
       throw FormatException(message);
     } finally {
+      sites?.cancel();
       sending = false;
       if (kDebugMode &&
           !stats.containsKey('Ошибка') &&
@@ -576,6 +628,10 @@ class ToyConnectionController extends ChangeNotifier {
 
   void receive(String line) {
     if (_closed) return;
+    if (line.startsWith('SITE ')) {
+      sites?.receive(line);
+      if (!line.startsWith('SITE ERR ')) return;
+    }
     if (line.startsWith('NET ')) {
       networks?.receive(line);
       return;
@@ -865,6 +921,7 @@ class ToyConnectionController extends ChangeNotifier {
   }
 
   void _invalidateReply() {
+    sites?.cancel();
     _transfer?.cancel();
     turn = null;
     _waitingId = null;
@@ -1121,6 +1178,7 @@ class ToyConnectionController extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    sites?.close();
     networks?.close();
     speaker.dispose();
     _transfer?.cancel();
