@@ -1,5 +1,7 @@
 # Horse Bot · ESP32-S3
 
+[Проект v4 — сайты и маршруты SITE=1](SITE_ACTIONS.md)
+
 Основная прошивка — [hardware/esp32_wifi_test/esp32_wifi_test.ino](esp32_wifi_test/esp32_wifi_test.ino).
 В каталоге скетча находятся его заголовки и таблица разделов. Имя
 `esp32_wifi_test` сохранилось от первого прототипа. Эта версия управляет
