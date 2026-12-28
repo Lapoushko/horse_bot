@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-from mobile_api import ADMIN, DEVICE_ID, HISTORY_PATH, PAIR_PATHS, RECOGNIZE, ROUTES, encode
+from mobile_api import ADMIN, DEVICE_ID, HISTORY_PATH, PAIR_PATHS, SITE_PATHS, RECOGNIZE, ROUTES, encode
 
 ACCOUNT = "esp32-mobile-invoker"
 FUNCTION = "esp32-mobile-api"
@@ -51,7 +51,7 @@ def grant(function, account):
 
 def gateway_spec(function, account):
     routes = [("GET", "/health"), ("POST", "/v1/auth/login"), ("GET", "/v1/profiles"), *ROUTES]
-    routes.extend(("POST", path) for path in PAIR_PATHS)
+    routes.extend(("POST", path) for path in PAIR_PATHS + SITE_PATHS)
     routes.append(("DELETE", HISTORY_PATH))
     paths = {}
     for method, path in routes:
@@ -159,7 +159,7 @@ def deploy(device_id=None, device_key=None):
     accounts = {USERNAME: {"salt": salt.hex(), "digest": digest, "profiles": [PROFILE]}}
     variables = f"TOY_RECOGNIZE_ID={RECOGNIZE.split('/')[-1]},TOY_ADMIN_ID={ADMIN.split('/')[-1]},TOY_SESSION_KEY={secrets.token_hex(32)},TOY_ACCOUNTS={encode(json.dumps(accounts).encode())}"
     if device_id is not None:
-        devices = {device_id: {"key": device_key, "profiles": [PROFILE]}}
+        devices = {device_id: {"key": device_key, "profiles": [PROFILE], "owner": USERNAME}}
         variables += ",TOY_DEVICES=" + encode(json.dumps(devices).encode())
     with tempfile.TemporaryDirectory(prefix="esp32-mobile-") as directory:
         bundle = Path(directory) / "server.zip"

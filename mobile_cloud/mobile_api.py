@@ -26,6 +26,7 @@ ROUTES = {
 SESSION_SECONDS = 12 * 3600
 PAIR_SECONDS = 120
 REFRESH_SECONDS = 30 * 24 * 3600
+SITE_PATHS = ("/v1/site/identity", "/v1/site/transcribe")
 PAIR_PATHS = ("/v1/pairing/start", "/v1/pairing/finish", "/v1/auth/refresh")
 HEX32 = re.compile(r"[0-9a-f]{64}")
 DEVICE_ID = re.compile(r"[a-z0-9-]{1,48}")
@@ -268,6 +269,30 @@ def handle_request(event, context):
         owner, profiles = authorized_profiles(event, accounts, devices)
         if (method, path) == ("GET", "/v1/profiles"):
             return response(200, {"profiles": profiles})
+        if method == "POST" and path in SITE_PATHS:
+            if owner is None:
+                raise ApiError(403, "owner_required")
+            admin = owner[0] == "account"
+            account = owner[1] if admin else devices[owner[1]].get("owner")
+            if not admin and not account:
+                encoded = os.getenv("TOY_SITE_OWNERS_B64")
+                links = json.loads(decode(encoded) if encoded else os.getenv("TOY_SITE_OWNERS", "{}"))
+                account = links.get(owner[1])
+            if not account or account not in accounts or accounts[account].get("sitesBlocked"):
+                raise ApiError(403, "site_access_denied")
+            allowed = [p for p in profiles if p in accounts[account]["profiles"]]
+            if not allowed:
+                raise ApiError(403, "site_access_denied")
+            if path == SITE_PATHS[0]:
+                headers = {k.lower(): v for k, v in event["headers"].items()}
+                token = headers.get("x-toy-session") or headers.get("authorization", "")
+                _, expires, _ = claims(token.removeprefix("Bearer "), owner[0], 0 if admin else 1)
+                return response(200, {"owner": hashlib.sha256(account.encode()).hexdigest(),
+                                      "admin": admin, "profiles": allowed, "expiresAt": expires})
+            payload = read_body(event)
+            if payload.get("profile_id") not in allowed:
+                raise ApiError(403, "profile_access_denied")
+            return proxy(RECOGNIZE, "POST", {"audio": payload.get("audio")}, context)
         route = ROUTES.get((method, path))
         clear = (method, path) == ("DELETE", HISTORY_PATH)
         if route is None and not clear:

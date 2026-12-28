@@ -102,6 +102,10 @@ def install(args):
     functions = yc("serverless", "function", "list", folder=folder)
     old_mobile = next(item["id"] for item in functions if item["name"] == OLD_MOBILE)
     recognize_config, admin_config, mobile_config = map(version, (old_recognize, old_admin, old_mobile))
+    # On upgrades keep the current users, pairing verifiers and session signing key.
+    active = next((f for f in functions if f["name"] == "esp32-voice-v2-mobile"), None)
+    if active:
+        mobile_config = version(active["id"])
     for config in (recognize_config, admin_config):
         if not config.get("environment", {}).get("PROFILE_BUCKET"):
             raise ValueError("PROFILE_BUCKET missing from existing function configuration")
