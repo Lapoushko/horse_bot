@@ -818,13 +818,13 @@ void loop() {
     lastHeartbeatAt = now;
   }
 
-  runner.update(now);
+  runner.update(millis());  // ownerLink.poll() may have started a step this tick.
   static uint32_t discoveryAt=0;
   if (wasConnected && now-discoveryAt>=15) {
     discoveryAt=now;
     readWifiCommand(now);
   }
-  readBleCommand(now);
+  readBleCommand(millis());
   if(Serial.available()) readCommandLine(Serial, usbCommand, now, handleUsbCommand);
   microphone.update(reportMicrophone);
   if (!control && waitingReply && millis() - waitSince >= 60000) {

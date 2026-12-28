@@ -43,6 +43,40 @@ int main(){
   assert(!opens());
   one.valueint=one.valuedouble=1;
   assert(!PlanRunner::decode(&steps,p,&clips,&refs,&sites));
+  // Simulate both loop orders with the real runner and SITE RESULT handler.
+  for(uint32_t start : {1001u, 0xfffffff0u}){
+    for(unsigned slot : {2u,32u}){
+      p.slot[0]=slot;
+      const uint32_t limit=slot==2 ? 8000u : 20000u;
+      // Wi-Fi dispatch inside poll: cached loop tick is older (1000 vs 1001).
+      r.start(p,start,capture);
+      r.update(start-1u);
+      assert(r.active() && r.blinking() && voice);
+      r.update(start+limit-1u);
+      assert(r.active() && !r.blinking());
+      r.update(start+limit);
+      assert(!r.active() && events.back()=="ERR site_timeout");
+
+      // BLE dispatch after update: accept a result on the last valid tick.
+      r.update(start-1u);
+      r.start(p,start,capture);
+      r.update(start+1u);
+      cmd("RESULT "+ticket()+(slot==2?" local OK":" cloud OK"),start+limit-1u,true);
+      voice=false;
+      r.update(start+limit);
+      assert(events.back()=="START step=2 action=dance");
+      r.stop();
+    }
+    p.slot[0]=1;
+    r.start(p,start-1u,capture);
+    cmd("RESULT "+ticket()+" local UNAVAILABLE",start,true);
+    r.update(start-1u);
+    r.update(start+19999u);
+    assert(r.active());
+    r.update(start+20000u);
+    assert(!r.active() && events.back()=="ERR site_timeout");
+  }
+  events.clear();
   r.start(p,0,capture);
   assert(voice && r.blinking() && opens()==1);
   string id=ticket();
