@@ -1,5 +1,7 @@
 # ESP32-S3 Toy • спецификация Flutter v2.0
 
+[NET=1 — настройка пяти сетей Wi-Fi по BLE, прошивка 3](WIFI_SETUP.md)
+
 ## Результаты 15 декабря 2026
 
 На Toy-ABCDEF ESP32-S3 N16R8, Arduino ESP32 4.0.0, OPI PSRAM, huge_app, COM6. Плата прошита с проверкой хеша, привязка осталась PAIR LINKED. CRYPTO OK (локальный тест HKDF/GCM, отказ повторному OPEN, P-256). На LAN проверены DISCOVER 2, отклонение UDP MIC и JSON, 32-байтовый challenge и разрыв TCP при неверном кадре. V1 через USB и Wi-Fi на синтетическом WAV — MIC READ совпал с началом MIC FILE, HTTP GET 200, PUT 202, AUDIO DONE.

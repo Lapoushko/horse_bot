@@ -95,6 +95,8 @@ class WavDownload {
     }
   }
 
+  bool inUse() { return client.fd()>=0 || path[0]!=0; }
+
   void revoke() {
     closeClient();
     if (server) {

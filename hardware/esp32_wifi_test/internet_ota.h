@@ -3,7 +3,7 @@
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <time.h>
-#define TOY_VERSION 2
+#define TOY_VERSION 3
 #define TOY_STR1(x) #x
 #define TOY_STR(x) TOY_STR1(x)
 
@@ -63,8 +63,35 @@ static bool fetch(const char *file,uint8_t *dst,size_t size){
   Serial.printf("AUTO HTTP %d bytes=%u ok=%d\n",code,unsigned(sink.used),int(ok));
   return ok;
 }
+// Report reachability of our HTTPS origin only. No third-party connectivity service.
+static std::atomic<int> reach{0};
+static std::atomic<bool> probing{false};
+static std::atomic<uint32_t> generation{0};
+static uint32_t probeGeneration=0;
+static const char *reachability(){
+  static const char *names[]={"unknown","checking","ok","failed"};
+  return names[reach.load()];
+}
+static bool checking(){return probing || state!=Idle;}
+static void probeTask(void*){
+  uint8_t bytes[112];
+  bool ok=fetch("stable.dat",bytes,sizeof(bytes));
+  if(generation==probeGeneration) reach=ok?2:3;
+  probing=false;
+  vTaskDelete(nullptr);
+}
+static bool probe(){
+  if(checking() || time(nullptr)<1735689600) return false;
+  cancel=false;
+  probeGeneration=generation.load();
+  probing=true; reach=1;
+  if(xTaskCreate(probeTask,"wifi-check",12288,nullptr,1,nullptr)==pdPASS) return true;
+  probing=false; reach=0; return false;
+}
 static int download(){
-  if(!fetch("stable.dat",manifest,sizeof(manifest)) || !authentic()) return Failed;
+  bool reachable=fetch("stable.dat",manifest,sizeof(manifest));
+  if(!cancel) reach=reachable?2:3;
+  if(!reachable || !authentic()) return Failed;
   version=number(manifest+8); length=number(manifest+12);
   if(version<=TOY_VERSION || version<=attempted) return Current;
   auto part=esp_ota_get_next_update_partition(nullptr);
@@ -118,10 +145,18 @@ static void poll(bool online,bool idle){
     synced=true;
   }
   if(!online || !idle) quiet=now;
+  static uint32_t lastOffline=0;
+  if(!online){
+    lastOffline=now;
+    if(reach!=0){ ++generation; reach=0; }
+  }else if(now-lastOffline>45000 && time(nullptr)<1735689600 && reach==0) reach=3;
+
+  if(probing){ if(!online) cancel=true; return; }
   int phase=state.load();
   if(phase==Checking){if(!online || !idle) cancel=true;return;}
   if(phase!=Idle){
     if(cancel || !online || !idle) phase=Deferred;
+    if(phase==Current || phase==Ready) reach=2;
     if(phase==Ready) install();
     free(image); image=nullptr;
     Serial.printf("AUTO result=%d\n",phase);

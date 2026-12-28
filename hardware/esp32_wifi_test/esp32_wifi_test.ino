@@ -68,7 +68,7 @@ unsigned long lastHeartbeatAt = 0;
 unsigned long presses = 0;
 bool wasConnected = false;
 std::atomic<bool> wifiLost{false};
-uint32_t retrySince=0, retryDelay=10000;
+
 IPAddress boundIp;
 bool legacyUdp = false;
 bool cryptoReady = false;
@@ -240,7 +240,8 @@ void reportWifiAddress(PlanRunner::Report reply) {
 
 void readCommandLine(Stream &port, CommandLine &line, unsigned long now,
                      void (*handle)(const char *, unsigned long)) {
-  if (now - line.lastByte >= 2000) {
+  if (now - line.lastByte >= 2000 && (line.length || line.overflow)) {
+    memset(line.text,0,sizeof(line.text));
     line.length = 0;
     line.overflow = false;
   }
@@ -252,10 +253,12 @@ void readCommandLine(Stream &port, CommandLine &line, unsigned long now,
     line.lastByte = now;
     if (byte == '\r' || byte == '\n') {
       if (line.overflow) {
+        memset(line.text,0,sizeof(line.text));
         handle(nullptr, now);
       } else if (line.length != 0) {
         line.text[line.length] = '\0';
         handle(line.text, now);
+        memset(line.text,0,sizeof(line.text));
       }
       line.length = 0;
       line.overflow = false;
@@ -338,6 +341,7 @@ bool audioCommand(const char *message, unsigned long now, bool ble, ToyMicrophon
 
 #include "dialog_v2.h"
 #include "internet_ota.h"
+#include "wifi_setup.h"
 bool legacyAllowed() {
   if(millis()-legacySince>=600000) legacyUdp=false;
   return legacyUdp && millis()-legacySince<600000 && !control && !ownerLink.online()
@@ -351,6 +355,13 @@ bool deliverV2(const char *text) {
 
 void handleBleCommand(const char *message, unsigned long now) {
   if (message) {
+    if (!strncmp(message,"NET ",4)) {
+      bool busy=wavDownload.inUse() || ownerLink.engaged() || (control && control!=sendToBle) ||
+        microphone.busy() || waitingReply || runner.active() || voice.pending() ||
+        pcmStream.data || udpAudio.active() || clips.uploading() || toyOta.busy() ||
+        cloudPair.ticket(now) || stableReading==LOW;
+      return ToyWifi::command(message+4,now,busy);
+    }
     if (!strcmp(message, "CLOUD ID")) return sendToBle("CLOUD ID esp32-demo-01");
     if (!strncmp(message, "CLOUD NONCE ", 12)) {
       if (stableReading == LOW || digitalRead(buttonPin) == LOW || microphone.busy() ||
@@ -391,6 +402,7 @@ void handleBleCommand(const char *message, unsigned long now) {
 
 void readBleCommand(unsigned long now) {
   if (bleSerial.peerCount() != 1) {
+    if(bleCommand.length) memset(bleCommand.text,0,sizeof(bleCommand.text));
     while (bleSerial.read() >= 0) {}
     bleCommand.length = 0;
     bleCommand.overflow = false;
@@ -551,7 +563,14 @@ void setup() {
   WiFi.onEvent([](WiFiEvent_t){wifiLost=true;},ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
+  WiFi.setAutoReconnect(false);
+  // Remove the old driver profile. Pending passwords must stay in RAM.
+  if(storageReady && !storage.isKey("wifi3")) WiFi.disconnect(false,true,300);
+  WiFi.persistent(false);
+  if(esp_wifi_set_storage(WIFI_STORAGE_RAM)!=ESP_OK) {
+    Serial.println("NET ERR driver");
+    storageReady=false;
+  }
   if(storageReady) {
     InternetOTA::begin();
     if(storage.getBytesLength("staCfg")==sizeof(network))
@@ -560,7 +579,7 @@ void setup() {
   network.ssid[32]=network.password[64]=0;
 #if __has_include("wifi_local.h")
   Serial.println("LOCAL_ONLY_BOOTSTRAP");
-  if(strcmp(wifiSsid,"YOUR_WIFI_SSID") && wifiSsid[0] &&
+  if(storageReady && !storage.isKey("wifi3") && strcmp(wifiSsid,"YOUR_WIFI_SSID") && wifiSsid[0] &&
      strlen(wifiSsid)<=32 && strlen(wifiPassword)<=64) {
     ToyNetwork local{};
     strcpy(local.ssid,wifiSsid);
@@ -572,7 +591,8 @@ void setup() {
     }
   }
 #endif
-  if(network.ssid[0]) WiFi.begin(network.ssid,network.password);
+  ToyWifi::begin(network);
+  ToyWifi::wipe(&network,sizeof(network));
   char deviceName[24];
   snprintf(deviceName, sizeof(deviceName), "Toy-%06lX",
            static_cast<unsigned long>((ESP.getEfuseMac() >> 24) & 0xFFFFFF));
@@ -724,6 +744,10 @@ void updateAudioLight() {
   microphone.facePeak=0;
   if (runner.blinking()) {
     previous = -1;
+  } else if(current==0 && (ToyWifi::joining || ToyWifi::scanning || WiFi.status()!=WL_CONNECTED || InternetOTA::reach==3)){
+    int indicator=ToyWifi::joining || ToyWifi::scanning?30:WiFi.status()!=WL_CONNECTED?31:32;
+    if(previous!=indicator) rgbLedWrite(rgbLedPin,indicator==30?0:12,indicator==30?7:4,indicator==31?0:14);
+    previous=indicator;
   } else if (current != previous) {
     static constexpr uint8_t colors[][3] = {{0,5,0},{15,0,0},{15,15,15},{16,10,0},{14,0,14},{0,0,20}};
     rgbLedWrite(rgbLedPin, colors[current][0], colors[current][1], colors[current][2]);
@@ -735,6 +759,7 @@ void loop() {
   const unsigned long now = millis();
   if (cloudEpoch != pairing.epoch()) cloudPair.cancel();
   if (pairing.poll(now)) {
+    memset(bleCommand.text,0,sizeof(bleCommand.text));
     bleCommand.length = 0;
     bleCommand.overflow = false;
   }
@@ -748,16 +773,11 @@ void loop() {
   }
   const bool up=WiFi.status()==WL_CONNECTED && uint32_t(ip)!=0;
   const bool connected=up && !lost && (!wasConnected || ip==boundIp);
-  if(up) {
-    retrySince=now; retryDelay=10000;
-  } else if(now-retrySince>=retryDelay && network.ssid[0]) {
-    retrySince=now;
-    retryDelay=min(uint32_t(60000),retryDelay*2);
-    if(!WiFi.reconnect()) WiFi.begin(network.ssid,network.password);
-  }
-  if(cryptoReady) ownerLink.poll(connected,pairing,ownerCommand);
+  const bool needsAuth=ToyWifi::joining || ToyWifi::scanning || ToyWifi::found>=0;
+  ToyWifi::poll(now,up,needsAuth && pairing.allowMicrophone(),pairing.epoch());
+  if(cryptoReady) ownerLink.poll(connected && !ToyWifi::joining,pairing,ownerCommand);
   toyOta.poll(ownerLink.online());
-  InternetOTA::poll(connected, storageReady && cryptoReady && !toyOta.busy() &&
+  InternetOTA::poll(connected, !ToyWifi::joining && !ToyWifi::scanning && storageReady && cryptoReady && !toyOta.busy() &&
     !ownerLink.engaged() && !control && !bleSerial.peerCount() && !microphone.busy() &&
     !microphone.hasRecording() && !microphone.dialog && !waitingReply && !runner.active() &&
     !voice.pending() && !pcmStream.data && !clips.uploading() && !udpAudio.active() &&

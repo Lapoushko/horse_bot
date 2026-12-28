@@ -298,8 +298,8 @@ bool dialogCommand(const char *s,unsigned long now,Sink send) {
   const bool radio=send==sendToBle;
   if(!strcmp(s,"CAPS")) {
     char msg[128];
-    snprintf(msg,sizeof(msg),"CAPS 2 WIFI=1 WAV=1 SAY=1 TURN=1 MTU=%u CHUNK=300 STREAM=1 WIN=8 BIN=%u UDP=%u RAW=%u MUDP=%u VOL=1",
-             unsigned(radio?pairing.mtu():0),send==sendOwner?480u:0u,radio?0u:1u,radio?0u:1u,send==sendOwner?1u:0u);
+    snprintf(msg,sizeof(msg),"CAPS 2 WIFI=1 WAV=1 SAY=1 TURN=1 MTU=%u CHUNK=300 STREAM=1 WIN=8 BIN=%u UDP=%u RAW=%u MUDP=%u VOL=1 NET=%u",
+             unsigned(radio?pairing.mtu():0),send==sendOwner?480u:0u,radio?0u:1u,radio?0u:1u,send==sendOwner?1u:0u,radio?1u:0u);
     send(msg); return true;
   }
   if(!strcmp(s,"PROTO 2")) {
