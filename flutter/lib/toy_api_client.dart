@@ -7,18 +7,21 @@ class ToyApiClient {
     CloudSession? session,
     String method = "POST",
     void Function(String)? mark,
+    Uri? authGateway,
+    Map<String, String> deviceHeaders = const {},
     required int maxResponseBytes,
   }) async {
     if (session?._deviceTokens != null &&
         DateTime.now()
             .add(const Duration(minutes: 1))
             .isAfter(session!.expiresAt)) {
-      await refresh(uri, session);
+      await refresh(authGateway ?? uri, session);
     }
     Future<(int, Object?)> send() => _post(
       uri,
       body,
       mark: mark,
+      deviceHeaders: deviceHeaders,
       sessionToken: session?._token,
       method: method,
       maxResponseBytes: maxResponseBytes,
@@ -32,9 +35,9 @@ class ToyApiClient {
         session?._deviceTokens == null) {
       return first;
     }
-    await refresh(uri, session!);
+    await refresh(authGateway ?? uri, session!);
     final second = await send();
-    if (second.$1 == 401) await _invalidate(uri, session);
+    if (second.$1 == 401) await _invalidate(authGateway ?? uri, session);
     return second;
   }
 
@@ -105,6 +108,7 @@ class ToyApiClient {
     Uri address,
     Map<String, Object> payload, {
     void Function(String)? mark,
+    Map<String, String> deviceHeaders = const {},
     String? sessionToken,
     String method = "POST",
     int maxResponseBytes = 64 * 1024,
@@ -117,6 +121,11 @@ class ToyApiClient {
               ? client.postUrl(address)
               : client.openUrl(method, address));
       request.followRedirects = false;
+      for (final name in ['X-Device-Id', 'X-Device-Key']) {
+        if (deviceHeaders[name] != null) {
+          request.headers.set(name, deviceHeaders[name]!);
+        }
+      }
       request.headers.contentType = ContentType.json;
       if (sessionToken != null) {
         request.headers.set('X-Toy-Session', sessionToken);

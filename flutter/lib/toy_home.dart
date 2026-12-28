@@ -18,6 +18,9 @@ import 'profile_voice_settings.dart';
 import 'phrase_input.dart';
 import 'phrase_resolver.dart';
 import 'phrase_server_view.dart';
+import 'site_commands.dart';
+import 'site_page.dart';
+part 'site_flow.dart';
 
 class ToyHome extends StatefulWidget {
   const ToyHome({
@@ -43,6 +46,9 @@ class _ToyHomeState extends State<ToyHome> {
   late final ToyProfilesViewModel _viewModel;
   late final _ble = widget.createBle();
   final _phrase = PhraseInput();
+  SiteRegistry? _registry;
+  (BleMicrophone, SiteRegistry, int)? _registered, _registering;
+  bool _phoneBusy = false, _runningSite = false;
   final _wifi = WifiReceiveViewModel(const UdpWifiReceiver());
 
   bool _loadingServerAddress = true;
@@ -98,6 +104,7 @@ class _ToyHomeState extends State<ToyHome> {
 
   @override
   void dispose() {
+    _registry?.revoke();
     _phrase.dispose();
     unawaited(_audioSubscription?.cancel());
     _ble.dispose();
@@ -219,6 +226,7 @@ class _ToyHomeState extends State<ToyHome> {
 
   BleMicrophone? get _activeMic => _wifi.microphone ?? _ble.microphone;
   void _listenForBoardRecordings() {
+    _scheduleSites();
     final mic = _activeMic;
     if (identical(mic, _listenedMicrophone)) return;
     _pendingRecording = null;
@@ -288,6 +296,11 @@ class _ToyHomeState extends State<ToyHome> {
         recording.pcm,
         endpoint,
         _session,
+        matchesSite:
+            _registry?.entries.isNotEmpty == true && mic?.sites != null
+                ? (text) =>
+                    _registry?.cards.any((c) => c.matches(text)) ?? false
+                : null,
         mark: (s) {
           if (mic?.replyGeneration == generation) mic?.mark(s);
         },
@@ -311,6 +324,14 @@ class _ToyHomeState extends State<ToyHome> {
       mic?.metrics['Сервер с сетью'] = '${server.elapsedMilliseconds} мс';
       if (_viewModel.selectedProfile != source) {
         await stopWaiting();
+        return;
+      }
+      if (mic?.sites != null &&
+          reply.transcript != null &&
+          await _trySite(reply.transcript!, generation: generation)) {
+        return;
+      }
+      if (!mounted || mic != _activeMic || generation != mic?.replyGeneration) {
         return;
       }
       await _perform(
@@ -810,6 +831,7 @@ class _ToyHomeState extends State<ToyHome> {
 
   Widget _buildProfile(BuildContext context) {
     final profile = _viewModel.selectedProfile;
+    final registry = _registryFor(profile);
     final saving = _viewModel.isSaving;
     final useBle = profile.preferredTransport == ToyTransport.bluetooth;
     _wifi.rememberedName = profile.bluetoothDevice?.name;
@@ -902,6 +924,71 @@ class _ToyHomeState extends State<ToyHome> {
                             : 'Войти на сервер',
                       ),
                     ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          icon: const Icon(Icons.public),
+                          label: const Text('Команды сайтов'),
+                          onPressed:
+                              () => Navigator.push<void>(
+                                context,
+                                MaterialPageRoute(
+                                  builder:
+                                      (_) => ListenableBuilder(
+                                        listenable: Listenable.merge([
+                                          _wifi,
+                                          _ble,
+                                        ]),
+                                        builder:
+                                            (_, child) => SitePage(
+                                              registry,
+                                              (card) => _runSite(card),
+                                              supported:
+                                                  _activeMic?.sites != null &&
+                                                  _activeMic?.armed == true,
+                                            ),
+                                      ),
+                                ),
+                              ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip:
+                            _phrase.listening
+                                ? 'Завершить запись'
+                                : 'Сказать команду',
+                        icon: Icon(
+                          _phrase.listening ? Icons.stop_circle : Icons.mic,
+                        ),
+                        onPressed:
+                            _phrase.stopping
+                                ? null
+                                : () {
+                                  if (_phrase.listening) {
+                                    unawaited(
+                                      _phrase.stopVoice(submit: _phonePhrase),
+                                    );
+                                  } else {
+                                    unawaited(_phrase.startVoice());
+                                  }
+                                },
+                      ),
+                    ],
+                  ),
+                  TextField(
+                    controller: _phrase.text,
+                    enabled: !_phrase.listening,
+                    onSubmitted: (_) => _phonePhrase(),
+                    decoration: InputDecoration(
+                      labelText: 'Фраза для игрушки',
+                      suffixIcon: IconButton(
+                        tooltip: 'Отправить фразу',
+                        icon: const Icon(Icons.send),
+                        onPressed: _phonePhrase,
+                      ),
+                    ),
+                  ),
                   if (_phrase.message case final message?) Text(message),
                   const SizedBox(height: 12),
                   ToyCommandsView(

@@ -7,6 +7,8 @@ import 'package:connection_impl/connection_impl.dart';
 import 'package:flutter/services.dart';
 
 import 'package:esp32_toy/phrase_resolver.dart';
+import 'package:esp32_toy/site_commands.dart';
+import 'package:esp32_toy/site_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Map the HTTPS requests to a loopback fixture after recording their URI.
@@ -27,6 +29,15 @@ class _LoopbackClient implements HttpClient {
   Future<HttpClientRequest> postUrl(Uri url) {
     addresses.add(url);
     return client.postUrl(Uri.http('127.0.0.1:$port', url.path));
+  }
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) {
+    addresses.add(url);
+    return client.openUrl(
+      method,
+      Uri.http('127.0.0.1:$port', url.path, url.queryParameters),
+    );
   }
 
   @override
@@ -52,6 +63,115 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   // These unit tests have real loopback servers.
   HttpOverrides.global = null;
+  test(
+    'SITE REST controller headers, polling, cancellation and transcript before dialogue',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final outside = Zone.current;
+      final addresses = <Uri>[];
+      final storage = <String, String>{};
+      const keys = MethodChannel('esp32toy/owner_keys');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(keys, (call) async {
+        final id = call.arguments['id'] as String;
+        if (call.method == 'write') {
+          storage[id] = call.arguments['key'];
+          return null;
+        }
+        return storage[id];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(keys, null));
+      final op = 'a' * 32;
+      final binding = (device: 'phone', site: 'map', route: SiteRoute.cloud);
+      final job = SiteJob(
+        op,
+        binding,
+        DateTime.now().millisecondsSinceEpoch ~/ 1000 + 15,
+      );
+      final methods = <String>[];
+      server.listen((request) async {
+        final body = await utf8.decoder.bind(request).join();
+        final path = request.uri.path;
+        methods.add('${request.method} $path');
+        Object data;
+        if (path == '/v1/auth/login') {
+          data = {
+            'access_token': 'test.session',
+            'expires_in': 3600,
+            'profiles': ['demo-light'],
+          };
+        } else if (path == '/v1/site/transcribe') {
+          data = {'text': 'открой карту'};
+        } else if (path == '/v1/devices') {
+          data = {'deviceId': 'phone', 'deviceKey': 'fixture'};
+        } else {
+          expect(path, '/v1/jobs');
+          expect(request.headers.value('X-Device-Id'), 'phone');
+          expect(request.headers.value('X-Device-Key'), 'fixture');
+          expect(request.headers.value('Authorization'), 'Bearer test.session');
+          if (request.method == 'POST') {
+            expect(jsonDecode(body), job.envelope());
+          } else {
+            expect(request.uri.queryParameters, {
+              'op': op,
+              'deviceId': 'phone',
+            });
+          }
+          data = {
+            'op': op,
+            'deviceId': 'phone',
+            'siteId': 'map',
+            'outcome': request.method == 'POST' ? null : 'OK',
+          };
+        }
+        request.response.write(jsonEncode(data));
+        await request.response.close();
+      });
+      await HttpOverrides.runZoned(
+        () async {
+          final gateway = CloudPhraseResolver.defaultEndpoint!;
+          final user = await CloudPhraseResolver.signIn(
+            gateway,
+            'owner',
+            'example',
+          );
+          final reply = await CloudPhraseResolver.recognizeRecording(
+            'demo-light',
+            [0, 0],
+            gateway,
+            user,
+            matchesSite: (s) => s == 'открой карту',
+          );
+          expect(reply.transcript, 'открой карту');
+          final api = SiteRestApi(gateway, Uri.https('sites.example.invalid'));
+          await api.register(
+            user,
+            const ExecutorDevice('phone', 'Phone', 'Android', true, {
+              ActionKind.openSite,
+            }),
+          );
+          expect(await api.submit(user, job, () => true), SiteResult.ok);
+          await api.cancel(user, job);
+        },
+        createHttpClient:
+            (ctx) => _LoopbackClient(
+              outside.run(() => HttpClient(context: ctx)),
+              server.port,
+              addresses,
+            ),
+      );
+      expect(methods, [
+        'POST /v1/auth/login',
+        'POST /v1/site/transcribe',
+        'POST /v1/devices',
+        'POST /v1/jobs',
+        'GET /v1/jobs',
+        'DELETE /v1/jobs',
+      ]);
+    },
+  );
 
   test('receives board audio and returns a strict WAV to the speaker', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

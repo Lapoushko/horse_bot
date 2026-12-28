@@ -153,6 +153,14 @@ class CloudSession {
   }) : _token = token,
        profiles = Set.unmodifiable(profiles);
 
+  String? _user;
+  String? get siteOwner {
+    final identity = _user ?? _deviceTokens?.verifier;
+    return identity == null
+        ? null
+        : sha256.convert(utf8.encode('$origin|$identity')).toString();
+  }
+
   final String origin;
   String _token;
   DateTime expiresAt;
@@ -169,8 +177,7 @@ class CloudSession {
 class CloudPhraseResolver {
   static const _resolvePath = '/v1/commands/resolve';
   static const _usbServer = 'http://127.0.0.1:8766';
-  static const _gateway =
-      'https://toy.example.invalid';
+  static const _gateway = 'https://toy.example.invalid';
 
   static bool supportsLogin(Uri address) =>
       address.scheme == 'https' && address.path == _resolvePath;
@@ -247,7 +254,7 @@ class CloudPhraseResolver {
       token: token,
       expiresAt: DateTime.now().add(Duration(seconds: ttl)),
       profiles: profiles.cast<String>().toSet(),
-    );
+    ).._user = username;
   }
 
   static Future<CloudPhraseReply> resolve(
@@ -299,6 +306,7 @@ class CloudPhraseResolver {
     List<int> pcm,
     Uri endpoint,
     CloudSession? session, {
+    bool Function(String)? matchesSite,
     void Function(String)? mark,
     void Function(String, String)? metric,
   }) async {
@@ -308,9 +316,36 @@ class CloudPhraseResolver {
     if (!session.profiles.contains(profile)) {
       throw const FormatException('У аккаунта нет доступа к этому профилю.');
     }
+    final audio = base64Encode(pcm);
+    String? transcript;
+    if (matchesSite != null) {
+      final (code, body) = await ToyApiClient.post(
+        endpoint.replace(path: '/v1/site/transcribe'),
+        {'profile_id': profile, 'audio': audio},
+        session: session,
+        maxResponseBytes: 16384,
+      );
+      if (code == 401) throw const CloudLoginRequired();
+      if (code == 200 && body is Map && body['text'] is String) {
+        transcript = body['text'] as String;
+        if (transcript.trim().isEmpty) {
+          throw const FormatException('Речь не распознана.');
+        }
+        mark?.call('Речь распознана');
+        if (matchesSite(transcript)) {
+          return CloudPhraseReply(transcript: transcript);
+        }
+      } else if (![403, 404, 405, 501].contains(code)) {
+        throw const FormatException('Не удалось распознать запись.');
+      }
+    }
     final (status, data) = await ToyApiClient.post(
       endpoint.replace(path: '/v1/dialogue'),
-      {'profile_id': profile, 'audio': base64Encode(pcm), 'history': []},
+      {
+        'profile_id': profile,
+        if (transcript == null) 'audio': audio else 'text': transcript,
+        'history': [],
+      },
       mark: mark,
       session: session,
       maxResponseBytes: 1340000,
@@ -325,12 +360,15 @@ class CloudPhraseResolver {
       final value = timings is Map ? timings[name] : data[name];
       if (value is num) metric?.call(name, '$value мс');
     }
-    final text = data['text'];
+    final text = transcript ?? data['text'];
     if (text is! String || text.trim().isEmpty) {
       return const CloudPhraseReply(
         message:
             'Сервер не вернул распознанный текст. Проверь звук кнопкой «Прослушать запись».',
       );
+    }
+    if (matchesSite?.call(text) == true) {
+      return CloudPhraseReply(transcript: text);
     }
     final reply = decodeReply(data, text);
     return CloudPhraseReply(
