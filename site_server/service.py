@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
+from . import device
+from .speech import Speech
 from .actions import Error, Store, check, digest, identifier
 
 DB = web.AppKey("store", Store)
@@ -54,7 +56,17 @@ def reply(value, status=200):
 async def protect(request, handler):
     try:
         # The reverse proxy must overwrite X-Real-IP. The service only binds loopback.
-        limit(request.app, ("ip", request.headers.get("X-Real-IP", request.remote)), 600)
+        ip = request.headers.get("X-Real-IP", request.remote)
+        if request.path == "/v1/device/dialogue":
+            try:
+                limit(request.app, ("device-ip", ip), 120)
+            except Error:
+                return web.Response(status=429, headers=device.HEADERS)
+        else:
+            check(request.content_length is None or request.content_length <= 320000, 413)
+            if request.content_length is None and request.method in ("POST", "PUT"):
+                request = request.clone(client_max_size=320000)
+            limit(request.app, ("ip", ip), 600)
         return await handler(request)
     except Error as exc:
         return reply({"error": exc.code}, exc.status)
@@ -142,9 +154,11 @@ async def stream(request):
     return ws
 
 
-def application(store, gateway):
-    app = web.Application(middlewares=[protect], client_max_size=320000)
+def application(store, gateway, backend=None):
+    app = web.Application(middlewares=[protect], client_max_size=device.MAX_WAV,
+                          handler_args={"auto_decompress": False})
     app[DB], app[GATEWAY], app[LIMITS] = store, gateway, {}
+    device.mount(app, store, gateway, backend or Speech(), limit)
     for path, methods in {"sites": "GET POST PUT DELETE", "devices": "GET POST DELETE",
                           "history": "GET", "jobs": "POST GET DELETE", "resolve": "POST",
                           "dialogue": "POST"}.items():

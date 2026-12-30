@@ -252,6 +252,46 @@ def handler(event, context):
                           "total_ms": round((time.monotonic() - start) * 1000, 1)}))
 
 
+def bound_account(device, record):
+    if record.get("owner"):
+        return record["owner"]
+    encoded = os.getenv("TOY_SITE_OWNERS_B64")
+    links = json.loads(decode(encoded) if encoded else os.getenv("TOY_SITE_OWNERS", "{}"))
+    return links.get(device)
+
+
+def device_identity(data, devices, accounts):
+    """Private IAM invocation only. Public gateway has no root integration."""
+    device = data.get("device_id")
+    if not isinstance(device, str) or not DEVICE_ID.fullmatch(device):
+        raise ApiError(400, "invalid_device")
+    record = devices.get(device)
+    if data.get("purpose") == "verify":
+        stamp, nonce, digest, mac = (data.get(k) for k in ("time", "nonce", "digest", "mac"))
+        if not (all(isinstance(x, str) for x in (stamp, nonce, digest, mac))
+                and re.fullmatch("[0-9]{1,12}", stamp) and abs(int(time.time()) - int(stamp)) <= 90
+                and re.fullmatch("[0-9a-f]{32}", nonce) and HEX32.fullmatch(digest) and HEX32.fullmatch(mac)):
+            raise ApiError(401, "device_signature")
+        key = bytes.fromhex(record["key"]) if record else bytes(32)
+        message = f"toy-dialog-v1:{device}:{stamp}:{nonce}:{digest}".encode("ascii")
+        expected = hmac.digest(key, message, "sha256").hex()
+        if not hmac.compare_digest(expected, mac) or not record or len(key) != 32:
+            raise ApiError(401, "device_signature")
+    elif data.get("purpose") != "binding":
+        raise ApiError(400, "invalid_purpose")
+    if not record or record.get("revoked") or record.get("autonomyBlocked"):
+        raise ApiError(403, "device_denied")
+    username = bound_account(device, record)
+    account = accounts.get(username)
+    if not account or account.get("autonomyBlocked"):
+        raise ApiError(403, "device_denied")
+    profiles = [p for p in record["profiles"] if p in account["profiles"]]
+    if not profiles:
+        raise ApiError(403, "device_denied")
+    return {"owner": hashlib.sha256(username.encode()).hexdigest(), "profiles": profiles,
+            "sitesAllowed": not (account.get("sitesBlocked") or record.get("sitesBlocked"))}
+
+
 def handle_request(event, context):
     method = event.get("httpMethod")
     path = event.get("path")
@@ -262,6 +302,8 @@ def handle_request(event, context):
         if (method, path) == ("POST", "/v1/auth/login"):
             return response(200, login(read_body(event), accounts))
         devices = json.loads(decode(os.environ.get("TOY_DEVICES", "e30")))
+        if method == "POST" and path in ("", "/"):
+            return response(200, device_identity(read_body(event), devices, accounts))
         if method == "POST" and path in PAIR_PATHS:
             if not devices:
                 raise ApiError(404, "pairing_not_configured")
@@ -273,11 +315,7 @@ def handle_request(event, context):
             if owner is None:
                 raise ApiError(403, "owner_required")
             admin = owner[0] == "account"
-            account = owner[1] if admin else devices[owner[1]].get("owner")
-            if not admin and not account:
-                encoded = os.getenv("TOY_SITE_OWNERS_B64")
-                links = json.loads(decode(encoded) if encoded else os.getenv("TOY_SITE_OWNERS", "{}"))
-                account = links.get(owner[1])
+            account = owner[1] if admin else bound_account(owner[1], devices[owner[1]])
             if not account or account not in accounts or accounts[account].get("sitesBlocked"):
                 raise ApiError(403, "site_access_denied")
             allowed = [p for p in profiles if p in accounts[account]["profiles"]]

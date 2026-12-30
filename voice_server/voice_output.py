@@ -10,7 +10,10 @@ from http.client import HTTPException
 from urllib.parse import urlencode
 from urllib.request import Request
 
-from profiles import STORAGE
+if __package__:
+    from .profiles import STORAGE
+else:
+    from profiles import STORAGE
 
 URL = "https://tts.api.cloud.yandex.net/speech/v1/tts:synthesize"
 VOICES = {
@@ -34,7 +37,7 @@ def measure(stage):
             times[stage] += (time.monotonic() - start) * 1000
 
 
-def synthesize(text, voice, context):
+def synthesize_wav(text, voice, context):
     speaker, emotion, speed = VOICES.get(voice, VOICES["soft"])
     data = urlencode({"text": text, "lang": "ru-RU", "voice": speaker,
                       "emotion": emotion, "speed": speed, "format": "lpcm",
@@ -52,7 +55,11 @@ def synthesize(text, voice, context):
     with wave.open(output, "wb") as wav:
         wav.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
         wav.writeframes(pcm)
-    return base64.b64encode(output.getvalue()).decode("ascii")
+    return output.getvalue()
+
+
+def synthesize(text, voice, context):
+    return base64.b64encode(synthesize_wav(text, voice, context)).decode("ascii")
 
 
 def include_audio(result, settings, context):
