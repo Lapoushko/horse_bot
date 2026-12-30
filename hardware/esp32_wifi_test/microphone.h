@@ -2,6 +2,7 @@
 
 #include <ESP_I2S.h>
 #include "pcm_ring.h"
+#include "local_wake.h"
 #include <esp_heap_caps.h>
 #include <mbedtls/base64.h>
 
@@ -13,6 +14,7 @@ class ToyMicrophone {
   bool active() const { return recording; }
   unsigned long id() const { return recordingId; }
   void abortRecord() {
+    automatic=false;
     if (!recording) return;
     input.end();
     recording = echoOnStop = false;
@@ -92,6 +94,50 @@ class ToyMicrophone {
     }
   }
 
+  LocalWake wake;
+  bool monitoring=false, automatic=false;
+  void pauseWake(){
+    if(monitoring){input.end();monitoring=false;wake.reset();}
+  }
+  void disableWake(){
+    pauseWake();
+    if(automatic)abortRecord();
+    wake.clear();
+  }
+  void monitor(bool idle,Reply reply){
+    if(!idle || !wake.enabled || !buttonArmed || busy()){
+      pauseWake();return;
+    }
+    if(!monitoring){
+      if(!openInput()){wake.clear();reply("WAKE ERR input");return;}
+      monitoring=true;wake.reset();lastSampleAt=millis();
+    }
+    Frame frames[128];
+    for(int k=0;k<4;k++){
+      size_t bytes=0;
+      auto err=i2s_channel_read(input.rxChan(),frames,sizeof(frames),&bytes,1);
+      if((err!=ESP_OK && err!=ESP_ERR_TIMEOUT) || bytes%sizeof(Frame) ||
+         (!bytes && millis()-lastSampleAt>500)){
+        disableWake();reply("WAKE ERR input");return;
+      }
+      if(!bytes)return;
+      lastSampleAt=millis();
+      size_t count=bytes/sizeof(Frame);
+      for(size_t i=0;i<count;i++){
+        int32_t a=frames[i].left/131072,b=frames[i].right/131072;
+        if(!wake.listen(abs(a)>abs(b)?a:b))continue;
+        if(!allocate(reply)){disableWake();return;}
+        monitoring=false;automatic=true;wake.beginCommand();
+        samples=0;resetLevels();nextId();recording=true;state="recording";
+        echoOnStop=false;
+        reply("WAKE HIT");status(reply);
+        append(frames+i+1,count-i-1);
+        return;
+      }
+      if(bytes<sizeof(frames))return;
+    }
+  }
+
   void update(Reply reply) {
     if (playback) {
       playBlock(reply);
@@ -112,7 +158,13 @@ class ToyMicrophone {
         status(reply);
         return;
       }
+      size_t from=samples;
       append(frames, bytesRead / sizeof(Frame));
+      if(automatic)for(;from<samples;from++){
+        auto end=wake.command(pcm[from]);
+        if(end==LocalWake::Empty){abortRecord();reply("WAKE TIMEOUT");return;}
+        if(end==LocalWake::Complete){stop(reply);return;}
+      }
       if (bytesRead != 0) {
         lastSampleAt = millis();
       }
@@ -478,7 +530,13 @@ class ToyMicrophone {
     }
   }
 
+  bool openInput(){
+    input.setPins(5, 6, -1, 8);
+    if(input.begin(I2S_MODE_STD, rate, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO))return true;
+    input.end();return false;
+  }
   void start(Reply reply) {
+    pauseWake();
     stopPlayback();
     echoOnStop = false;
     if (recording) {
@@ -489,9 +547,7 @@ class ToyMicrophone {
       return;
     }
     // Arduino I2S arguments are BCLK, WS, DOUT and DIN.
-    input.setPins(5, 6, -1, 8);
-    if (!input.begin(I2S_MODE_STD, rate, I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO)) {
-      input.end();
+    if (!openInput()) {
       reply("MIC ERR i2s_init");
       return;
     }
@@ -505,6 +561,7 @@ class ToyMicrophone {
   }
 
   void finish(const char *result) {
+    automatic=false;
     input.end();
     recording = false;
     state = result;

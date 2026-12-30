@@ -339,6 +339,7 @@ bool audioCommand(const char *message, unsigned long now, bool ble, ToyMicrophon
   return true;
 }
 
+#include "device_voice.h"
 #include "dialog_v2.h"
 #include "internet_ota.h"
 #include "wifi_setup.h"
@@ -348,6 +349,15 @@ bool legacyAllowed() {
     && !ownerLink.button() && !microphone.busy() && !microphone.dialog && !waitingReply && !voice.pending();
 }
 bool deliverV2(const char *text) {
+  if(!control && DeviceVoice::mounted){
+    if(!strncmp(text,"MIC ready ",10) || !strncmp(text,"MIC full ",9)){
+      waitingReply=microphone.hasSignal() && DeviceVoice::submit();
+      waitSince=millis();
+      microphone.command("MIC CLEAR",[](const char*){});
+      if(!waitingReply)Serial.println("DEVICE request failed");
+    }
+    return true;
+  }
   if (!control) return false;
   eventV2(text);
   return true;
@@ -462,6 +472,13 @@ void runButtonPlan(unsigned long now) {
 }
 
 void handleUsbCommand(const char *message, unsigned long now) {
+  if(message && !strcmp(message,"WAKE DEBUG")){
+    auto &w=microphone.wake;
+    Serial.printf("WDBG enabled=%d monitor=%d refs=%u,%u,%u gate=%.1f frames=%u trials=%u last=%u result=%s distance=%.3f limit=%.3f\n",
+      w.enabled,microphone.monitoring,w.length(0),w.length(1),w.length(2),w.gate(),
+      w.frames(),w.trials,w.lastFrames,w.reason,w.score,w.threshold);
+    return;
+  }
   if(message && !strcmp(message,"AUTO STATUS")) { InternetOTA::status(); return; }
   if(message && !strcmp(message,"FACE DEMO")) {
     ToyFace::preview=true;
@@ -539,6 +556,10 @@ void handleUsbCommand(const char *message, unsigned long now) {
   } else if (strcmp(message, "PAIR STATUS") == 0) {
     Serial.println(pairing.status());
   } else if (strcmp(message, "PAIR RESET") == 0) {
+    DeviceVoice::aborted=true;
+    DeviceVoice::suspend();
+    DeviceVoice::enabled=false;
+    if(storageReady && storage.isKey("deviceWake1"))storage.remove("deviceWake1");
     Serial.println(pairing.reset() ? "PAIR RESET OK" : "PAIR STORAGE ERROR");
   } else {
     runCommand(message, now, sendToUsb, reportUsbPlan, false);
@@ -606,6 +627,7 @@ void setup() {
     Serial.println("ERR BLE init");
   }
   cryptoReady=ownerLink.selfTest(pairing);
+  DeviceVoice::begin();
   ToyFace::begin();
   if(!cryptoReady) Serial.println("CRYPTO FAILED");
   esp_ota_img_states_t state;
@@ -693,7 +715,8 @@ void updateButton(unsigned long now) {
       } else if (startOnRelease && microphone.armed()) {
         voice.cancel();
         wavDownload.revoke();
-        microphone.toggle(reportMicrophone);
+        if(DeviceVoice::mounted)microphone.command("MIC START",reportMicrophone);
+        else microphone.toggle(reportMicrophone);
       } else if (startOnRelease && buttonPlan.count != 0) {
         runButtonPlan(now);
       }
@@ -796,6 +819,18 @@ void loop() {
     if(!connected) cancelTurn("wifi_lost");
     else udpAudio.poll(pcmStream,acceptAudio,turn);
   }
+  if(DeviceVoice::enabled && control && control!=sendToUsb && !microphone.busy() &&
+     !runner.active() && !voice.pending() && !turn[0] && !waitingReply &&
+     uint32_t(millis()-configActivity)>=30000){
+    emit("DEVICE RESUME");dropControl();
+  }
+  DeviceVoice::poll(connected);
+  if(!control && connected && !microphone.busy() && !DeviceVoice::pending)
+    DeviceVoice::restore();
+  if(!connected && DeviceVoice::mounted && !microphone.playing()){
+    if(microphone.active())microphone.abortRecord();
+    DeviceVoice::suspend();
+  }
   updateButton(now);
   updateVolume(now);
   if (connected && !wasConnected && udp.begin(discoveryPort)) {
@@ -826,6 +861,10 @@ void loop() {
   }
   readBleCommand(millis());
   if(Serial.available()) readCommandLine(Serial, usbCommand, now, handleUsbCommand);
+  microphone.monitor((((control==sendOwner || control==sendToBle) && microphone.dialog) || DeviceVoice::mounted) && !DeviceVoice::pending && !turn[0] &&
+    !waitingReply && !runner.active() && !voice.pending() && !pcmStream.data &&
+    !clips.uploading() && !pairing.buttonRequest() && !cloudPair.ticket(millis()) &&
+    stableReading==HIGH,reportMicrophone);
   microphone.update(reportMicrophone);
   if (!control && waitingReply && millis() - waitSince >= 60000) {
     waitingReply = false;
