@@ -10,6 +10,7 @@ Clips clips;
 SiteActions siteActions;
 using Sink = ToyMicrophone::Reply;
 Sink control = nullptr;
+uint32_t configActivity=0;
 bool otaControlFree() { return !control; }
 char turn[16]={};
 unsigned long turnSince=0;
@@ -47,6 +48,7 @@ void cancelTurn(const char *reason="cancel") {
 void dropControl() {
   streamStats("disconnect");
   streamEnabled=false;
+  microphone.disableWake();
   control=nullptr;
   siteActions.clear();
   cancelTurn();
@@ -304,23 +306,24 @@ void sendRawMic(const char *args,Sink send) {
 bool dialogCommand(const char *s,unsigned long now,Sink send) {
   const bool radio=send==sendToBle;
   if(!strcmp(s,"CAPS")) {
-    char msg[128];
-    snprintf(msg,sizeof(msg),"CAPS 2 WIFI=1 WAV=1 SAY=1 TURN=1 MTU=%u CHUNK=300 STREAM=1 WIN=8 BIN=%u UDP=%u RAW=%u MUDP=%u VOL=1 NET=%u SITE=%u",
-             unsigned(radio?pairing.mtu():0),send==sendOwner?480u:0u,radio?0u:1u,radio?0u:1u,send==sendOwner?1u:0u,radio?1u:0u,send==sendToUsb?0u:1u);
+    char msg[160];
+    snprintf(msg,sizeof(msg),"CAPS 2 WIFI=1 WAV=1 SAY=1 TURN=1 MTU=%u CHUNK=300 STREAM=1 WIN=8 BIN=%u UDP=%u RAW=%u MUDP=%u VOL=1 NET=%u SITE=%u WAKE=1 DEVICE=%u",
+             unsigned(radio?pairing.mtu():0),send==sendOwner?480u:0u,radio?0u:1u,radio?0u:1u,send==sendOwner?1u:0u,radio?1u:0u,send==sendToUsb?0u:1u,unsigned(DeviceVoice::available() && send!=sendToUsb));
     send(msg); return true;
   }
   if(!strcmp(s,"PROTO 2")) {
     if(control && control!=send) send("ERR controlled");
-    else if(!control && (microphone.busy() || runner.active() || voice.pending() || waitingReply))
+    else if(!control && (DeviceVoice::pending || microphone.busy() || runner.active() || voice.pending() || waitingReply))
       send("ERR busy");
     else {
       if(!control) {
+        DeviceVoice::suspend();
         voice.cancel();
         wavDownload.revoke();
         bleDialog=false;
         microphone.dialog=false;
       }
-      control=send;
+      control=send;configActivity=millis();
       send("PROTO 2 OK");
     }
     return true;
@@ -328,6 +331,45 @@ bool dialogCommand(const char *s,unsigned long now,Sink send) {
   if(!control) return false;
   if(send!=control) { send("ERR controlled"); return true; }
   timedV2();
+  if(strcmp(s,"PING") && strcmp(s,"MIC STATUS") && strcmp(s,"AUDIO STATUS") &&
+     strcmp(s,"DEVICE STATUS") && strcmp(s,"WAKE STATUS"))configActivity=millis();
+  if(!strncmp(s,"DEVICE ",7)){
+    if(send!=sendOwner && send!=sendToBle)send("DEVICE ERR transport");
+    else if(!strcmp(s,"DEVICE STATUS"))send(DeviceVoice::enabled?"DEVICE ON":"DEVICE OFF");
+    else if(!strcmp(s,"DEVICE OFF")){
+      if(storageReady && (!storage.isKey(DeviceVoice::pref) || storage.remove(DeviceVoice::pref))){
+        DeviceVoice::enabled=false;microphone.disableWake();send("DEVICE OFF OK");
+      }else send("DEVICE ERR storage");
+    }else if(strcmp(s,"DEVICE ON"))send("DEVICE ERR command");
+    else if(!DeviceVoice::available())send("DEVICE ERR origin");
+    else if(microphone.busy() || turn[0] || runner.active())send("DEVICE ERR busy");
+    else if(!microphone.wake.enabled || !microphone.wake.ready())send("DEVICE ERR samples");
+    else if(!storageReady || !DeviceVoice::save())send("DEVICE ERR storage");
+    else {DeviceVoice::enabled=true;send("DEVICE ON OK");}
+    return true;
+  }
+  if(!strncmp(s,"WAKE ",5)){
+    if(send!=sendOwner && send!=sendToBle)send("WAKE ERR transport");
+    else if(!strcmp(s,"WAKE OFF")){
+      if(DeviceVoice::enabled && !storage.remove(DeviceVoice::pref))send("WAKE ERR storage");
+      else {DeviceVoice::enabled=false;microphone.disableWake();send("WAKE OFF OK");}
+    }else if(!strcmp(s,"WAKE STATUS")){
+      send(microphone.wake.enabled?"WAKE ON":"WAKE OFF");
+    }else if(!strncmp(s,"WAKE APPLY ",11)){
+      if(turn[0]!='Q' || strcmp(s+11,turn))send("WAKE ERR stale");
+      else if(!microphone.dialog || !microphone.armed())send("WAKE ERR dialog");
+      else if(microphone.busy() || executing || runner.active() || clips.uploading() ||
+              voice.pending() || pcmStream.data)send("WAKE ERR busy");
+      else {
+        microphone.disableWake();
+        bool ok=clips.teach(microphone.wake);
+        resetTurn();
+        if(ok){microphone.wake.enabled=true;send("WAKE ON");}
+        else {microphone.disableWake();send("WAKE ERR samples");}
+      }
+    }else send("WAKE ERR command");
+    return true;
+  }
   if(!strcmp(s,"PING")) send("PONG");
   else if(!strncmp(s,"SITE ",5)){
     if(send!=sendOwner && send!=sendToBle) send("SITE ERR transport");
@@ -367,6 +409,7 @@ bool dialogCommand(const char *s,unsigned long now,Sink send) {
     if(microphone.busy() || runner.active()) send("AUDIO ERR busy");
     else {
       cancelTurn();
+      if(!strcmp(s,"AUDIO LOCAL"))microphone.disableWake();
       microphone.dialog=!strcmp(s,"AUDIO DIALOG");
       if(microphone.dialog) microphone.command("MIC ARM",[](const char*){});
       send(microphone.dialog?"AUDIO DIALOG OK":"AUDIO LOCAL OK");

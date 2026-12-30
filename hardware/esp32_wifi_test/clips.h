@@ -22,6 +22,12 @@ class Clips {
     free(partial.bytes); partial={}; offset=0;
     for(auto &c:clips) { free(c.bytes); c={}; }
   }
+  bool teach(LocalWake &wake) const {
+    for(unsigned i=1;i<=3;i++)
+      if(!has(i) || !wake.train(i-1,reinterpret_cast<const int16_t *>(clips[i].bytes),
+                                 (clips[i].length-44)/2))return false;
+    return wake.ready();
+  }
   bool play(unsigned slot,ToyMicrophone &mic) {
     if(!has(slot)) return false;
     auto &c=clips[slot];

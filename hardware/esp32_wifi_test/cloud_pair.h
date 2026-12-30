@@ -50,6 +50,12 @@ class CloudPair {
     char message[112];
     int size = snprintf(message, sizeof(message), "esp32-toy-pair-v1:%s:%s", deviceId, nonce);
     cancel();
+    char line[77]="CLOUD PROOF ";
+    if(!dialogMac(message,size,line+12))return reply("CLOUD ERR crypto");
+    reply(line);
+  }
+  bool dialogMac(const char *message,size_t size,char *out){
+    if(!configured)return false;
     const auto alg = PSA_ALG_HMAC(PSA_ALG_SHA_256);
     psa_key_attributes_t attrs = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_type(&attrs, PSA_KEY_TYPE_HMAC);
@@ -57,20 +63,19 @@ class CloudPair {
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_SIGN_MESSAGE);
     psa_key_id_t id = 0;
     if (psa_import_key(&attrs, key, sizeof(key), &id) != PSA_SUCCESS)
-      return reply("CLOUD ERR crypto");
+      return false;
     uint8_t mac[32];
     size_t written = 0;
     auto result = psa_mac_compute(id, alg, reinterpret_cast<const uint8_t *>(message),
                                   size, mac, sizeof(mac), &written);
     psa_destroy_key(id);
-    if (result != PSA_SUCCESS || written != sizeof(mac)) return reply("CLOUD ERR crypto");
-    char line[77] = "CLOUD PROOF ";
+    if (result != PSA_SUCCESS || written != sizeof(mac)) return false;
     const char *hex = "0123456789abcdef";
     for (size_t i = 0; i < sizeof(mac); ++i) {
-      line[12+2*i] = hex[mac[i] >> 4];
-      line[13+2*i] = hex[mac[i] & 15];
+      out[2*i] = hex[mac[i] >> 4];
+      out[1+2*i] = hex[mac[i] & 15];
     }
-    reply(line);
+    out[64]=0;return true;
   }
 
  private:
