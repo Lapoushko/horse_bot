@@ -83,9 +83,11 @@ def digest(key):
 
 def migrate(db):
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    check(version in (0, 1), 503, "schema_version")
+    check(version in (0, 1, 2), 503, "schema_version")
     if version == 0:
         db.executescript(Path(__file__).with_name("001.sql").read_text("utf8"))
+    if version < 2:
+        db.executescript(Path(__file__).with_name("002.sql").read_text("utf8"))
     # No delivery session survives a process restart.
     db.execute("""UPDATE jobs SET outcome=CASE WHEN sent IS NULL THEN 'UNAVAILABLE'
                 ELSE 'UNKNOWN' END WHERE outcome IS NULL""")
@@ -259,6 +261,11 @@ class Store:
             return cards[0] if data else {"sites": cards}
         if path == "resolve":
             return self.resolve(owner, data.get("text"))
+        return self.dispatch(now, owner, source, method, data)
+
+    def dispatch(self, now, owner, source, method, data):
+        """Only after controller authorization or verified device consent."""
+        check(owner not in self.blocked, 403, "parental_block")
         did, op = data.get("deviceId"), data.get("op")
         row = self.job(owner, did, op)
         args = (owner, did, op)

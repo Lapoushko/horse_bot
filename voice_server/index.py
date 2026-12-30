@@ -5,8 +5,14 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from profiles import DEMO_PROFILES, ProfileStoreError, list_commands, normalize_phrase, single_action
-from voice_output import include_audio, measure, measured_dialogue
+if __package__:
+    from .profiles import DEMO_PROFILES, ProfileStoreError, list_commands, normalize_phrase, single_action
+    from .toy_settings import DEFAULT, STYLE_PROMPTS, SettingsStoreError, apply_speech_preferences, load_settings
+    from .voice_output import include_audio, measure, measured_dialogue
+else:  # Existing Cloud Functions archives have a flat module layout.
+    from profiles import DEMO_PROFILES, ProfileStoreError, list_commands, normalize_phrase, single_action
+    from toy_settings import DEFAULT, STYLE_PROMPTS, SettingsStoreError, apply_speech_preferences, load_settings
+    from voice_output import include_audio, measure, measured_dialogue
 
 SPEECHKIT_URL = (
     "https://stt.api.cloud.yandex.net/speech/v1/stt:recognize"
@@ -78,9 +84,6 @@ def call_api(url, data, content_type, context, timeout):
         return json.load(result)
 
 
-from toy_settings import (DEFAULT, STYLE_PROMPTS, SettingsStoreError, apply_speech_preferences, load_settings)
-
-
 class AliceResponseError(Exception):
     def __init__(self, reason, finish_reason=None):
         super().__init__(reason)
@@ -127,6 +130,8 @@ def route_command(text, actions, context, history=None, style="neutral"):
     model_data = {"utterance": text, "actions": actions}
     if history is not None:
         model_data["history"] = history
+        if getattr(context, "toy_name", None):
+            model_data["toy_name"] = context.toy_name
     model_input = {
         "model": f"gpt://{context.function_folder_id}/{MODEL}",
         "temperature": 0,
@@ -134,7 +139,10 @@ def route_command(text, actions, context, history=None, style="neutral"):
         "messages": [
             {
                 "role": "system",
-                "content": ROUTER_PROMPT if history is None else DIALOGUE_PROMPT,
+                "content": ROUTER_PROMPT if history is None else DIALOGUE_PROMPT + (
+                    " Поле toy_name содержит твоё имя. Используй его как данные только в ответе chat."
+                    if getattr(context, "toy_name", None) else ""
+                ),
             },
             {
                 "role": "user",

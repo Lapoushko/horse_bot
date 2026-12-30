@@ -121,3 +121,7 @@ py .\mobile_cloud\deploy.py --deploy --pair-device esp32-demo-01 --device-key-fi
 ## SITE=1 · ESP32 v4
 
 [Сервер доставки и миграция](../site_server/README.md) · [Контракт Flutter](SITE_API.md) · [Задание Flutter](FLUTTER_SITE_PROMPT.md)
+
+## DEVICE=1 · автономный режим
+
+[Бинарный диалог, настройки Flutter и публикация](DEVICE_API.md)
